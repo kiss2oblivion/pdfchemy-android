@@ -37,7 +37,7 @@ class TesseractOcrBackend(
         private val lock = Any()
 
         fun getOrLoadModelData(context: Context, language: String): ByteArray {
-            val selected = OcrLanguage.requireModel(language)
+            val selected = checkNotNull(OcrLanguage.find(language)) { "Untrusted/unsupported language: $language" }
             cachedModel?.takeIf { it.language == selected }?.let { return it.bytes }
             synchronized(lock) {
                 cachedModel?.takeIf { it.language == selected }?.let { return it.bytes }
