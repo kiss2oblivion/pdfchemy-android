@@ -474,11 +474,6 @@
 <string name="reflow_reader_subtitle">Yoğun PDF metinlerini mobil ekrana uygun okuma düzenine dönüştürün.</string>
 <string name="select_pdf_for_reading">PDF\'i Okuyucuda Aç</string>
 <string name="menu_scan_document">Belge Tara</string>
-<string name="menu_scan_document_desc">Otomatik kenar kırpma ve kontrast filtreleriyle fiziksel sayfaları çekin</string>
-<string name="scan_camera_headline">Akıllı Belge Tarayıcı</string>
-<string name="scan_camera_subtitle">Kamerayı kağıda tutun. Otomatik olarak kenarları kırpar, eğikliği düzeltir ve kontrastı ayarlar.</string>
-<string name="action_start_camera_scan">Kamera Taramasını Başlat</string>
-<string name="action_import_from_gallery">Galeriden İçe Aktar</string>
 <string name="filter_original">Orijinal</string>
 <string name="filter_magic_color">Sihirli Renk</string>
 <string name="filter_bw">Siyah &amp; Beyaz</string>
@@ -583,15 +578,11 @@
     <!-- Office Exporter Strings -->
 <string name="title_office_exporter">Office Dışa Aktarıcı</string>
 <string name="banner_office_exporter_title">PDF\'yi Office\'e Aktar</string>
-<string name="banner_office_exporter_desc">PDF\'lerinizi %%100 çevrimdışı düzenlenebilir Word, Excel veya PowerPoint dosyalarına dönüştürün.</string>
 <string name="step_select_pdf">1. PDF Belgesi Seçin</string>
 <string name="btn_choose_pdf_file">PDF Belgesi Seç</string>
 <string name="tap_to_change_file">Farklı dosya seçmek için dokunun</string>
 <string name="tap_to_browse">Cihazdan PDF seçin</string>
 <string name="step_choose_format">2. Office Formatı Seçin</string>
-<string name="info_word_export">Paragrafları, başlıkları ve sayfa sonlarını standart bir Microsoft Word (.docx) dosyasına aktarır.</string>
-<string name="info_excel_export">Yapılandırılmış tabloları ve verileri bir Microsoft Excel (.xlsx) çalışma sayfasına çıkarır.</string>
-<string name="info_pptx_export">Sayfaları başlık ve madde işaretleri içeren Microsoft PowerPoint (.pptx) slaytlarına dönüştürür.</string>
 <string name="converting_to_office">Office formatına dönüştürülüyor…</string>
 <string name="btn_export_office_file">%1$s Olarak Dışa Aktar</string>
 <string name="title_office_export_success">Dışa Aktarma Tamamlandı</string>
@@ -975,12 +966,10 @@
 
     <!-- Form Builder / AcroForm Authoring -->
     <string name="menu_form_builder">Etkileşimli Form Oluşturucu</string>
-    <string name="menu_form_builder_desc">Düz PDF\'leri metin kutuları, onay kutuları ve açılır listeler içeren doldurulabilir formlara dönüştürün</string>
     <string name="form_builder_title">Form Alanı Oluşturucu</string>
     <string name="form_builder_tool_text">Metin Alanı</string>
     <string name="form_builder_tool_checkbox">Onay Kutusu</string>
     <string name="form_builder_tool_dropdown">Açılır Menü</string>
-    <string name="form_builder_hint">Etkileşimli alan eklemek için sayfaya dokunun</string>
     <string name="form_builder_field_name_label">Alan Adı</string>
     <string name="form_builder_options_label">Seçenekler (virgülle ayrılmış)</string>
     <string name="form_builder_default_value_label">Varsayılan Değer</string>
@@ -1153,12 +1142,10 @@
     <string name="btn_indent_bookmark">Girintiyi Artır</string>
     <string name="btn_outdent_bookmark">Girintiyi Azalt</string>
     <string name="pki_dialog_title">Dijital PKI İmzası Uygula</string>
-    <string name="pki_dialog_desc">Özgünlüğü ve değişiklik yapılmadığını doğrulamak için bu belgeyi kriptografik olarak imzalayın.</string>
     <string name="pki_keystore_load">Anahtar Deposu Yükle (.p12 / .pfx)</string>
     <string name="pki_keystore_loaded">Anahtar Deposu: %1$s</string>
     <string name="pki_keystore_remove">Anahtar Deposunu Temizle</string>
     <string name="pki_keystore_password">Anahtar Deposu Şifresi</string>
-    <string name="pki_ephemeral_notice">Cihaz üzerinde geçici bir RSA-2048 sertifikası kullanılıyor. Kurumsal PKI uyumluluğu için yukarıdan bir .p12/.pfx anahtar deposu yükleyin.</string>
     <string name="pki_signer_name">İmzalayan Adı</string>
     <string name="pki_reason">Neden</string>
     <string name="pki_location">Konum</string>
@@ -1313,7 +1300,6 @@
     <string name="placeholder_example_mb">örn. 1.5</string>
     <string name="markdown_stats_words_chars">%1$d sözcük · %2$d karakter</string>
     <string name="metadata_clean_document">Temiz belge — kişisel izleme meta verisi algılanmadı.</string>
-    <string name="ocr_info_body">Taranmış belgeler ve metin görüntüleri görünmez, yüksek hassasiyetli bir metin katmanıyla dizinlenir. Yeni PDF içinde her yerde sözcükleri seçebilir, kopyalayabilir ve arayabilirsiniz.</string>
     <string name="select_pdf_extract_images">Gömülü tüm görüntüleri çıkarmak için bir PDF seçin.</string>
     <string name="custom_stamp_placeholder">örn. İNCELENDİ, KOPYA, GİZLİ</string>
     <string name="quick_fill_dialog_text_title">Eklenecek Metin</string>

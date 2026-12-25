@@ -482,11 +482,6 @@
 <string name="reflow_reader_subtitle">Ubah teks PDF yang padat menjadi tata letak baca seluler yang nyaman.</string>
 <string name="select_pdf_for_reading">Buka PDF di Pembaca</string>
 <string name="menu_scan_document">Pindai Dokumen</string>
-<string name="menu_scan_document_desc">Pindai halaman fisik dengan pemotongan tepi otomatis dan filter kontras</string>
-<string name="scan_camera_headline">Pemindai Dokumen Cerdas</string>
-<string name="scan_camera_subtitle">Arahkan kamera ke kertas dokumen. Otomatis memotong tepi dan mengoptimalkan kontras.</string>
-<string name="action_start_camera_scan">Mulai Pemindaian Kamera</string>
-<string name="action_import_from_gallery">Impor dari Galeri</string>
 <string name="filter_original">Asli</string>
 <string name="filter_magic_color">Warna Cerah</string>
 <string name="filter_bw">Hitam Putih</string>
@@ -591,15 +586,11 @@
     <!-- Office Exporter Strings -->
 <string name="title_office_exporter">Pengekspor Office</string>
 <string name="banner_office_exporter_title">Ekspor PDF ke Office</string>
-<string name="banner_office_exporter_desc">Konversikan PDF Anda menjadi file Word, Excel, atau PowerPoint yang dapat diedit 100%% offline.</string>
 <string name="step_select_pdf">1. Pilih Dokumen PDF</string>
 <string name="btn_choose_pdf_file">Pilih Dokumen PDF</string>
 <string name="tap_to_change_file">Ketuk untuk mengganti file</string>
 <string name="tap_to_browse">Ketuk untuk mencari PDF dari perangkat</string>
 <string name="step_choose_format">2. Pilih Format Office</string>
-<string name="info_word_export">Mengekspor paragraf, judul, dan jeda halaman ke file Microsoft Word (.docx).</string>
-<string name="info_excel_export">Mengekstrak tabel dan data terstruktur ke lembar kerja Microsoft Excel (.xlsx).</string>
-<string name="info_pptx_export">Mengubah halaman menjadi slide presentasi di Microsoft PowerPoint (.pptx).</string>
 <string name="converting_to_office">Mengonversi ke Office…</string>
 <string name="btn_export_office_file">Ekspor sebagai %1$s</string>
 <string name="title_office_export_success">Ekspor Selesai</string>
@@ -983,12 +974,10 @@
 
     <!-- Form Builder / AcroForm Authoring -->
     <string name="menu_form_builder">Pembuat Formulir Interaktif</string>
-    <string name="menu_form_builder_desc">Ubah PDF statis menjadi formulir yang dapat diisi dengan bidang teks, kotak centang, dan dropdown</string>
     <string name="form_builder_title">Pembuat Bidang Formulir</string>
     <string name="form_builder_tool_text">Bidang Teks</string>
     <string name="form_builder_tool_checkbox">Kotak Centang</string>
     <string name="form_builder_tool_dropdown">Menu Dropdown</string>
-    <string name="form_builder_hint">Ketuk di mana saja pada halaman untuk menambahkan bidang</string>
     <string name="form_builder_field_name_label">Nama Bidang</string>
     <string name="form_builder_options_label">Opsi (dipisahkan koma)</string>
     <string name="form_builder_default_value_label">Nilai Default</string>
@@ -1163,12 +1152,10 @@
     <string name="btn_indent_bookmark">Geser ke Dalam</string>
     <string name="btn_outdent_bookmark">Geser ke Luar</string>
     <string name="pki_dialog_title">Terapkan Tanda Tangan Digital PKI</string>
-    <string name="pki_dialog_desc">Tandatangani dokumen ini secara kriptografis untuk memverifikasi keaslian dan bukti kerusakan.</string>
     <string name="pki_keystore_load">Muat Keystore (.p12 / .pfx)</string>
     <string name="pki_keystore_loaded">Keystore: %1$s</string>
     <string name="pki_keystore_remove">Hapus Keystore</string>
     <string name="pki_keystore_password">Kata Sandi Keystore</string>
-    <string name="pki_ephemeral_notice">Menggunakan sertifikat RSA-2048 sementara pada perangkat. Muat keystore .p12/.pfx di atas untuk kepatuhan PKI perusahaan.</string>
     <string name="pki_signer_name">Nama Penandatangan</string>
     <string name="pki_reason">Alasan</string>
     <string name="pki_location">Lokasi</string>
@@ -1323,7 +1310,6 @@
     <string name="placeholder_example_mb">mis. 1.5</string>
     <string name="markdown_stats_words_chars">%1$d kata · %2$d karakter</string>
     <string name="metadata_clean_document">Dokumen bersih — tidak ada metadata pelacakan pribadi terdeteksi.</string>
-    <string name="ocr_info_body">Dokumen pindaian dan gambar berisi teks akan diindeks dengan lapisan teks tak terlihat berpresisi tinggi. Anda dapat memilih, menyalin, dan mencari kata di mana saja dalam PDF baru.</string>
     <string name="select_pdf_extract_images">Pilih PDF untuk mengekstrak semua gambar yang disematkan.</string>
     <string name="custom_stamp_placeholder">mis. DIPERIKSA, SALINAN, RAHASIA</string>
     <string name="quick_fill_dialog_text_title">Teks untuk Ditempatkan</string>

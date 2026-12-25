@@ -117,6 +117,9 @@ def inspect(artifact: Path) -> dict:
                 entry["observed_versions"] = sorted({x.decode() for x in re.findall(rb"(?<![0-9])5\.[0-9]+\.[0-9]+(?![0-9])", data)})
             elif library == "libpngx.so":
                 entry["observed_versions"] = sorted({x.decode() for x in re.findall(rb"(?<![0-9])1\.6\.[0-9]+(?![0-9])", data)})
+            elif library == "libjpeg.so":
+                entry["observed_versions"] = sorted({x.decode() for x in re.findall(
+                    rb"(?<![0-9])([0-9]+[a-z]?)  [0-9]{1,2}-[A-Z][a-z]{2}-[0-9]{4}", data)})
             elif library == "libleptonica.so":
                 entry["memory_stream_symbols"] = all(b"\0" + symbol + b"\0" in data
                     for symbol in (b"fmemopen", b"open_memstream"))
@@ -125,7 +128,8 @@ def inspect(artifact: Path) -> dict:
 
 
 def require_policy(binary: dict, sources: dict, expected_min_sdk: int = 24) -> None:
-    required = {"libtesseract.so": sources["tesseract"]["version"], "libpngx.so": sources["libpng"]["version"]}
+    required = {"libtesseract.so": sources["tesseract"]["version"],
+                "libpngx.so": sources["libpng"]["version"], "libjpeg.so": sources["libjpeg"]["version"]}
     failures = []
     if binary["min_sdk"] != expected_min_sdk:
         failures.append(f'Native wrapper must target minimum API {expected_min_sdk}, observed {binary["min_sdk"]}')
@@ -165,7 +169,7 @@ def require_build_receipt(receipt: dict, config: dict) -> None:
 
 def advisories(sources: dict) -> None:
     findings = []
-    for name in ("tesseract", "leptonica", "libpng"):
+    for name in ("tesseract", "leptonica", "libpng", "cpu_features"):
         revision = sources[name]["revision"]
         request = urllib.request.Request("https://api.osv.dev/v1/query",
             data=json.dumps(dict(commit=revision)).encode(), headers={"Content-Type": "application/json"})
@@ -216,7 +220,7 @@ def main() -> None:
         advisories(config["sources"])
     else:
         print("Offline validation: live advisory queries were not run")
-    print("Coverage: three upstream Git components; retained IJG libjpeg, NDK legacy shim and Android system libraries require separate review")
+    print("Coverage: four upstream Git components plus the exact IJG release archive; Android system libraries require separate review")
 
 
 if __name__ == "__main__":

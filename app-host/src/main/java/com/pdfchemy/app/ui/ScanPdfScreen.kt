@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.*
 import androidx.compose.material.icons.automirrored.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,24 +69,50 @@ fun ScanPdfScreen(
     onBack: () -> Unit
 ) {
     SecureScreenContent()
-    androidx.activity.compose.BackHandler { onBack() }
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
 
-    var scannedBitmaps by remember { mutableStateOf<List<Bitmap>>(emptyList()) }
-    var selectedIndex by remember { mutableIntStateOf(0) }
+    var scannedBitmaps by viewModel.scanDraftPages
+    var selectedIndex by rememberSaveable { mutableIntStateOf(0) }
     var currentFilter by remember { mutableStateOf(ScanFilterMode.MAGIC_COLOR) }
     var isProcessing by remember { mutableStateOf(false) }
     var pendingNavigation by remember { mutableStateOf<Screen?>(null) }
+    var pendingCameraName by rememberSaveable { mutableStateOf<String?>(null) }
+    var cameraResultReady by rememberSaveable { mutableStateOf(false) }
+    var showPageEditor by remember { mutableStateOf(false) }
 
-    val currentScannedBitmaps by rememberUpdatedState(scannedBitmaps)
-    DisposableEffect(Unit) {
-        onDispose {
-            currentScannedBitmaps.forEach { bmp ->
-                if (!bmp.isRecycled) bmp.recycle()
-            }
-        }
+    val selectedBitmap = scannedBitmaps.getOrNull(selectedIndex)
+    var cropLeft by remember(selectedIndex, selectedBitmap) { mutableFloatStateOf(0f) }
+    var cropTop by remember(selectedIndex, selectedBitmap) { mutableFloatStateOf(0f) }
+    var cropRight by remember(selectedIndex, selectedBitmap) { mutableFloatStateOf(0f) }
+    var cropBottom by remember(selectedIndex, selectedBitmap) { mutableFloatStateOf(0f) }
+    var editRotation by remember(selectedIndex, selectedBitmap) { mutableIntStateOf(0) }
+
+    val cameraDirectory = File(context.cacheDir, "scans")
+
+    fun cameraFile(): File? = pendingCameraName
+        ?.takeIf { it == File(it).name && it.startsWith("scan_") && it.endsWith(".jpg") }
+        ?.let { File(cameraDirectory, it) }
+
+    fun discardCameraCapture() {
+        cameraFile()?.delete()
+        pendingCameraName = null
+        cameraResultReady = false
     }
+
+    fun closeScan() {
+        discardCameraCapture()
+        viewModel.clearScanDraft()
+        onBack()
+    }
+
+    fun leaveScanFor(screen: Screen) {
+        discardCameraCapture()
+        viewModel.clearScanDraft()
+        onNavigateToTool(screen)
+    }
+
+    androidx.activity.compose.BackHandler(onBack = ::closeScan)
 
     var importJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     fun importPages(uris: List<android.net.Uri>) {
@@ -142,10 +169,10 @@ fun ScanPdfScreen(
                             .save(pdfUri, context.getString(R.string.scan_prefix)).uri
                         if (pendingNavigation != null) {
                             viewModel.setContinuityUri(uri)
-                            onNavigateToTool(if (pendingNavigation is Screen.PdfReader) Screen.PdfReader(uri) else pendingNavigation!!)
+                            leaveScanFor(if (pendingNavigation is Screen.PdfReader) Screen.PdfReader(uri) else pendingNavigation!!)
                         } else {
                             viewModel.notifySuccess(context.getString(R.string.title_scan_success), context.getString(R.string.desc_scan_success), uri)
-                            onBack()
+                            closeScan()
                         }
                     } catch (cancelled: kotlinx.coroutines.CancellationException) {
                         throw cancelled
@@ -162,6 +189,63 @@ fun ScanPdfScreen(
         contract = ActivityResultContracts.GetMultipleContents()
     ) { uris ->
         if (uris.isNotEmpty()) importPages(uris)
+    }
+
+    val localCameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        if (success && cameraFile() != null) {
+            cameraResultReady = true
+        } else {
+            discardCameraCapture()
+            if (success) viewModel.notifyError(context.getString(R.string.error_scan_failed))
+        }
+    }
+
+    LaunchedEffect(pendingCameraName, cameraResultReady) {
+        if (!cameraResultReady) return@LaunchedEffect
+        val capture = cameraFile()
+        var decoded: Bitmap? = null
+        var accepted = false
+        try {
+            if (capture != null) withContext(Dispatchers.IO) {
+                decoded = decodeBoundedBitmap(context, Uri.fromFile(capture))
+            }
+            val bitmap = decoded
+            if (bitmap == null || scannedBitmaps.size >= com.pdfchemy.app.security.SecurityLimits.MAX_BATCH_FDS) {
+                viewModel.notifyError(context.getString(R.string.error_scan_failed))
+            } else {
+                scannedBitmaps = scannedBitmaps + bitmap
+                selectedIndex = scannedBitmaps.lastIndex
+                accepted = true
+            }
+            discardCameraCapture()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            // A recreated screen resumes decoding the saved capture.
+            throw cancelled
+        } catch (_: Exception) {
+            discardCameraCapture()
+            viewModel.notifyError(context.getString(R.string.error_scan_failed))
+        } finally {
+            if (!accepted) decoded?.recycle()
+        }
+    }
+
+    fun launchLocalCamera() {
+        if (scannedBitmaps.size >= com.pdfchemy.app.security.SecurityLimits.MAX_BATCH_FDS || pendingCameraName != null) {
+            viewModel.notifyError(context.getString(R.string.error_scan_failed))
+            return
+        }
+        try {
+            cameraDirectory.mkdirs()
+            val capture = File.createTempFile("scan_", ".jpg", cameraDirectory)
+            pendingCameraName = capture.name
+            val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.scanprovider", capture)
+            localCameraLauncher.launch(uri)
+        } catch (_: Exception) {
+            discardCameraCapture()
+            viewModel.notifyError(context.getString(R.string.error_scan_failed))
+        }
     }
 
     // Export PDF Launcher
@@ -201,14 +285,14 @@ fun ScanPdfScreen(
                         isProcessing = false
                         if (pendingNavigation != null) {
                             viewModel.setContinuityUri(destUri)
-                            onNavigateToTool(if (pendingNavigation is Screen.PdfReader) Screen.PdfReader(destUri) else pendingNavigation!!)
+                            leaveScanFor(if (pendingNavigation is Screen.PdfReader) Screen.PdfReader(destUri) else pendingNavigation!!)
                         } else {
                             viewModel.notifySuccess(
                                 context.getString(R.string.title_scan_success),
                                 context.getString(R.string.desc_scan_success),
                                 destUri
                             )
-                            onBack()
+                            closeScan()
                         }
                     }
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -236,13 +320,13 @@ fun ScanPdfScreen(
             TopAppBar(
                 title = { Text(stringResource(R.string.menu_scan_document), fontWeight = FontWeight.Bold) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = ::closeScan) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.desc_back))
                     }
                 },
                 actions = {
                     if (scannedBitmaps.isEmpty() && !isProcessing) {
-                        TextButton(onClick = { onNavigateToTool(Screen.SavedScans) }) {
+                        TextButton(onClick = { leaveScanFor(Screen.SavedScans) }) {
                             Text(stringResource(R.string.saved_scans_title))
                         }
                     }
@@ -326,8 +410,8 @@ fun ScanPdfScreen(
                                         scannerLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
                                     }
                                     .addOnFailureListener {
-                                        // Fallback to image picker if GMS is unavailable
-                                        imagePickerLauncher.launch("image/*")
+                                        // Keep camera capture available without GMS; gallery import remains a separate explicit choice.
+                                        launchLocalCamera()
                                     }
                             },
                             modifier = Modifier
@@ -345,6 +429,19 @@ fun ScanPdfScreen(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        OutlinedButton(
+                            onClick = { launchLocalCamera() },
+                            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Icon(Icons.Rounded.PhotoCamera, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(stringResource(R.string.action_local_camera_scan), textAlign = TextAlign.Center)
                         }
 
                         Spacer(modifier = Modifier.height(8.dp))
@@ -461,6 +558,12 @@ fun ScanPdfScreen(
                             ) {
                                 Icon(Icons.Rounded.ChevronRight, contentDescription = stringResource(R.string.desc_move_page_right))
                             }
+                        }
+                        IconButton(onClick = { launchLocalCamera() }, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Rounded.AddAPhoto, contentDescription = stringResource(R.string.desc_add_camera_page))
+                        }
+                        IconButton(onClick = { showPageEditor = true }, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Rounded.Crop, contentDescription = stringResource(R.string.action_crop_rotate_scan))
                         }
                         IconButton(
                             onClick = {
@@ -585,6 +688,94 @@ fun ScanPdfScreen(
                 }
             }
         }
+    }
+
+    if (showPageEditor && selectedBitmap != null) {
+        val margins = ScanPageEditor.CropMargins(cropLeft, cropTop, cropRight, cropBottom)
+        val editedPreview by produceState<Bitmap?>(
+            initialValue = null,
+            selectedBitmap,
+            currentFilter,
+            cropLeft,
+            cropTop,
+            cropRight,
+            cropBottom,
+            editRotation
+        ) {
+            var owned: Bitmap? = null
+            try {
+                owned = withContext(Dispatchers.Default) {
+                    val filtered = applyScanFilter(selectedBitmap, currentFilter)
+                    val transformed = try {
+                        ScanPageEditor.transform(filtered, margins, editRotation)
+                    } catch (error: Exception) {
+                        if (filtered != selectedBitmap && !filtered.isRecycled) filtered.recycle()
+                        throw error
+                    }
+                    if (filtered != selectedBitmap && filtered != transformed && !filtered.isRecycled) filtered.recycle()
+                    transformed
+                }
+                value = owned
+                kotlinx.coroutines.awaitCancellation()
+            } finally {
+                value = null
+                if (owned != null && owned != selectedBitmap && !owned.isRecycled) owned.recycle()
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { if (!isProcessing) showPageEditor = false },
+            title = { Text(stringResource(R.string.action_crop_rotate_scan)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(modifier = Modifier.fillMaxWidth().height(180.dp), contentAlignment = Alignment.Center) {
+                        editedPreview?.let {
+                            Image(it.asImageBitmap(), contentDescription = stringResource(R.string.desc_scan_edit_preview), contentScale = ContentScale.Fit)
+                        } ?: CircularProgressIndicator()
+                    }
+                    Text(stringResource(R.string.scan_manual_edit_note), style = MaterialTheme.typography.bodySmall)
+                    Text(stringResource(R.string.scan_crop_margin_left, (cropLeft * 100).toInt()), style = MaterialTheme.typography.labelSmall)
+                    Slider(value = cropLeft, onValueChange = { cropLeft = it }, valueRange = 0f..0.4f)
+                    Text(stringResource(R.string.scan_crop_margin_top, (cropTop * 100).toInt()), style = MaterialTheme.typography.labelSmall)
+                    Slider(value = cropTop, onValueChange = { cropTop = it }, valueRange = 0f..0.4f)
+                    Text(stringResource(R.string.scan_crop_margin_right, (cropRight * 100).toInt()), style = MaterialTheme.typography.labelSmall)
+                    Slider(value = cropRight, onValueChange = { cropRight = it }, valueRange = 0f..0.4f)
+                    Text(stringResource(R.string.scan_crop_margin_bottom, (cropBottom * 100).toInt()), style = MaterialTheme.typography.labelSmall)
+                    Slider(value = cropBottom, onValueChange = { cropBottom = it }, valueRange = 0f..0.4f)
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isProcessing && (!margins.isIdentity || editRotation != 0),
+                    onClick = {
+                        isProcessing = true
+                        coroutineScope.launch {
+                            try {
+                                val updated = withContext(Dispatchers.Default) {
+                                    ScanPageEditor.transform(selectedBitmap, margins, editRotation)
+                                }
+                                scannedBitmaps = scannedBitmaps.toMutableList().also { it[selectedIndex] = updated }
+                                if (updated != selectedBitmap && !selectedBitmap.isRecycled) selectedBitmap.recycle()
+                                showPageEditor = false
+                            } catch (_: Exception) {
+                                viewModel.notifyError(context.getString(R.string.error_scan_failed))
+                            } finally {
+                                isProcessing = false
+                            }
+                        }
+                    }
+                ) { Text(stringResource(R.string.action_apply_scan_edit)) }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(enabled = !isProcessing, onClick = { editRotation = (editRotation + 90) % 360 }) {
+                        Text(stringResource(R.string.action_rotate_scan))
+                    }
+                    TextButton(enabled = !isProcessing, onClick = { showPageEditor = false }) {
+                        Text(stringResource(R.string.cancel))
+                    }
+                }
+            }
+        )
     }
 }
 

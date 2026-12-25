@@ -474,11 +474,6 @@
 <string name="reflow_reader_subtitle">重排密集 PDF 文字以獲得適合手機螢幕的舒適閱讀體驗。</string>
 <string name="select_pdf_for_reading">在閱讀器中開啟 PDF</string>
 <string name="menu_scan_document">掃描文件</string>
-<string name="menu_scan_document_desc">透過自動切邊和對比度濾鏡用相機拍攝紙本文件</string>
-<string name="scan_camera_headline">智慧文件掃描器</string>
-<string name="scan_camera_subtitle">將相機對準紙張。自動裁剪邊緣、校正透視變形並最佳化黑白對比度。</string>
-<string name="action_start_camera_scan">開始相機掃描</string>
-<string name="action_import_from_gallery">從相簿匯入</string>
 <string name="filter_original">原圖</string>
 <string name="filter_magic_color">魔法色彩</string>
 <string name="filter_bw">黑白增強</string>
@@ -583,15 +578,11 @@
     <!-- Office Exporter Strings -->
 <string name="title_office_exporter">Office 匯出工具</string>
 <string name="banner_office_exporter_title">匯出 PDF 至 Office</string>
-<string name="banner_office_exporter_desc">100%% 離線將 PDF 轉換為可編輯的 Word、Excel 或 PowerPoint 檔案。</string>
 <string name="step_select_pdf">1. 選擇 PDF 文件</string>
 <string name="btn_choose_pdf_file">選擇 PDF 文件</string>
 <string name="tap_to_change_file">點擊選擇其他檔案</string>
 <string name="tap_to_browse">從裝置瀏覽 PDF</string>
 <string name="step_choose_format">2. 選擇 Office 格式</string>
-<string name="info_word_export">將段落、標題與分頁符號匯出為標準 Microsoft Word (.docx) 文件。</string>
-<string name="info_excel_export">擷取結構化表格與數值資料至 Microsoft Excel (.xlsx) 試算表。</string>
-<string name="info_pptx_export">將頁面轉換為包含標題與項目符號的 Microsoft PowerPoint (.pptx) 簡報。</string>
 <string name="converting_to_office">正在轉換為 Office 格式…</string>
 <string name="btn_export_office_file">匯出為 %1$s</string>
 <string name="title_office_export_success">匯出完成</string>
@@ -973,12 +964,10 @@
 
     <!-- Form Builder / AcroForm Authoring -->
     <string name="menu_form_builder">互動式表單構建器</string>
-    <string name="menu_form_builder_desc">將靜態PDF轉換為包含文字方塊、核取方塊和下拉選單的可填寫PDF表單</string>
     <string name="form_builder_title">表單欄位構建器</string>
     <string name="form_builder_tool_text">文字方塊</string>
     <string name="form_builder_tool_checkbox">核取方塊</string>
     <string name="form_builder_tool_dropdown">下拉選單</string>
-    <string name="form_builder_hint">點選頁面任意位置插入互動式表單欄位</string>
     <string name="form_builder_field_name_label">欄位名稱</string>
     <string name="form_builder_options_label">選項（逗號分隔）</string>
     <string name="form_builder_default_value_label">預設值</string>
@@ -1151,12 +1140,10 @@
     <string name="btn_indent_bookmark">增加縮排</string>
     <string name="btn_outdent_bookmark">減少縮排</string>
     <string name="pki_dialog_title">套用 PKI 數位簽章</string>
-    <string name="pki_dialog_desc">對文件進行密碼學簽署，以驗證真實性並防止竄改。</string>
     <string name="pki_keystore_load">載入金鑰庫 (.p12 / .pfx)</string>
     <string name="pki_keystore_loaded">金鑰庫：%1$s</string>
     <string name="pki_keystore_remove">清除金鑰庫</string>
     <string name="pki_keystore_password">金鑰庫密碼</string>
-    <string name="pki_ephemeral_notice">目前使用裝置暫時產生的 RSA-2048 憑證。如需企業級 PKI 合規，請在上方載入 .p12/.pfx 金鑰庫。</string>
     <string name="pki_signer_name">簽署人姓名</string>
     <string name="pki_reason">簽署事由</string>
     <string name="pki_location">地點</string>
@@ -1311,7 +1298,6 @@
     <string name="placeholder_example_mb">例如 1.5</string>
     <string name="markdown_stats_words_chars">%1$d 詞 · %2$d 字元</string>
     <string name="metadata_clean_document">文件乾淨 — 未偵測到個人追蹤中繼資料。</string>
-    <string name="ocr_info_body">掃描文件與文字圖片將建立索引並嵌入一層高精確度的隱藏文字層。您可以在新 PDF 的任何位置選取、複製與搜尋文字。</string>
     <string name="select_pdf_extract_images">選擇一個 PDF 以擷取所有嵌入的圖片。</string>
     <string name="custom_stamp_placeholder">例如 已審核、副本、機密</string>
     <string name="quick_fill_dialog_text_title">要放置的文字</string>

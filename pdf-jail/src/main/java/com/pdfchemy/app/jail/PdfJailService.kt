@@ -4,7 +4,6 @@ import android.app.Service
 import android.content.Intent
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
-import com.pdfchemy.app.logic.OcrLanguage
 import android.os.Process
 import com.pdfchemy.app.security.*
 import com.pdfchemy.app.jail.engines.*
@@ -223,12 +222,12 @@ class PdfJailService : Service() {
         }
 
         override fun executeOcr(operationId: Long, sourceFd: ParcelFileDescriptor?, targetFd: ParcelFileDescriptor?,
-            expectedSha256: String, expectedSize: Long, scratchBinder: IBinder?,
-            language: String, progress: IPdfOcrProgressCallback?, callback: IPdfJailStringCallback) {
+            paramsJson: String, expectedSha256: String, expectedSize: Long, scratchBinder: IBinder?,
+            progress: IPdfOcrProgressCallback?, callback: IPdfJailStringCallback) {
             submit(operationId, listOfNotNull(sourceFd), listOfNotNull(targetFd), listOf(expectedSha256),
-                listOf(expectedSize), "{}", callback, scratchBinder) {
+                listOf(expectedSize), paramsJson, callback, scratchBinder) {
                 require(sourceFd != null && targetFd != null && progress != null)
-                PdfOcrEngineWorker.createSearchablePdf(this@PdfJailService, sourceFd, targetFd, OcrLanguage.requireModel(language)) { completed, total, saving ->
+                PdfOcrEngineWorker.createSearchablePdf(this@PdfJailService, sourceFd, targetFd, paramsJson) { completed, total, saving ->
                     progress.onProgress(operationId, completed, total, saving)
                 }
             }
@@ -412,10 +411,7 @@ class PdfJailService : Service() {
             "REPAIR_DIAGNOSE" -> com.pdfchemy.app.jail.engines.PdfRepairEngineWorker.diagnose(sourceFd!!)
             "REPAIR_APPLY" -> com.pdfchemy.app.jail.engines.PdfRepairEngineWorker.repair(sourceFd!!, targetFd!!)
             "NUP_GENERATE" -> com.pdfchemy.app.jail.engines.PdfNUpEngineWorker.generateNUpPdf(sourceFd!!, targetFd!!, paramsJson)
-            "OCR_PROCESS" -> com.pdfchemy.app.jail.engines.PdfOcrEngineWorker.createSearchablePdf(
-                this@PdfJailService, sourceFd!!, targetFd!!,
-                OcrLanguage.requireModel(org.json.JSONObject(paramsJson).optString("language", OcrLanguage.ENGLISH.model))
-            )
+            "OCR_PROCESS" -> com.pdfchemy.app.jail.engines.PdfOcrEngineWorker.createSearchablePdf(this@PdfJailService, sourceFd!!, targetFd!!, paramsJson)
             "SIGNATURE_APPLY" -> error("Signature images require a verified extra descriptor")
             "SIGNATURE_DIGITAL" -> com.pdfchemy.app.jail.engines.SignatureEngineWorker.applyDigitalSignature(sourceFd!!, targetFd!!, paramsJson)
             "PDF_TO_EPUB" -> {

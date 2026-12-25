@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import com.pdfchemy.app.R
 import com.pdfchemy.app.logic.PdfRepairEngine
 import com.pdfchemy.app.logic.RepairDiagnostic
+import com.pdfchemy.app.logic.RepairResult
 import com.pdfchemy.app.utils.FileUtils
 import kotlinx.coroutines.launch
 
@@ -47,11 +48,15 @@ fun RepairPdfScreen(
     var isDiagnosing by remember { mutableStateOf(false) }
     var diagnosisFailed by remember { mutableStateOf(false) }
     var isProcessing by remember { mutableStateOf(false) }
+    var repairResult by remember { mutableStateOf<RepairResult?>(null) }
+    var repairedUri by remember { mutableStateOf<Uri?>(null) }
 
     LaunchedEffect(selectedPdfUri) {
         val uri = selectedPdfUri
         diagnostic = null
         diagnosisFailed = false
+        repairResult = null
+        repairedUri = null
         if (uri != null) {
             isDiagnosing = true
             val result = PdfRepairEngine.diagnosePdf(context, uri)
@@ -86,16 +91,19 @@ fun RepairPdfScreen(
                 isProcessing = false
 
                 if (result.isSuccess) {
-                    val count = result.getOrThrow()
+                    val repaired = result.getOrThrow()
+                    repairResult = repaired
+                    repairedUri = destUri
                     viewModel.notifySuccess(
                         context.getString(R.string.title_repair_success),
-                        context.getString(R.string.desc_repair_success, count)
-                    , destUri)
-                    onBack()
+                        context.getString(R.string.desc_repair_success, repaired.recoveredPages),
+                        destUri
+                    )
                 } else {
                     viewModel.showErrorToast(
                         context.getString(R.string.error_repair_failed),
-                        result.exceptionOrNull()?.localizedMessage ?: ""
+                        result.exceptionOrNull()?.localizedMessage ?: "",
+                        failedOutputUri = destUri
                     )
                 }
             }
@@ -119,10 +127,12 @@ fun RepairPdfScreen(
                                 val summary = buildString {
                                     appendLine("PDF Header: ${if (diag.hasValidHeader) "Valid (%PDF-)" else "Corrupted / Missing"}")
                                     appendLine("EOF Marker: ${if (diag.hasValidEof) "Valid (%%EOF)" else "Truncated / Missing"}")
-                                    appendLine("Recovered Pages: ${diag.recoveredPages}")
+                                    appendLine("Readable Pages: ${diag.recoveredPages}")
+                                    appendLine("Page Tree: ${if (diag.pageTreeReadable) "Readable" else "Not readable before normalization"}")
                                     if (diag.issueSummary.isNotBlank()) {
-                                        append("Issues: ${diag.issueSummary}")
+                                        appendLine("Issues: ${diag.issueSummary}")
                                     }
+                                    append("Stages: ${diag.stageSummary}")
                                 }.trim()
                                 val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
                                 clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("PDF Repair Diagnostic", summary))
@@ -270,6 +280,23 @@ fun RepairPdfScreen(
                             Text("${diagnostic?.recoveredPages ?: 0}", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                         }
 
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(stringResource(R.string.repair_page_tree), style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                stringResource(if (diagnostic?.pageTreeReadable == true) R.string.repair_stage_readable else R.string.repair_stage_not_readable),
+                                fontWeight = FontWeight.Bold,
+                                color = if (diagnostic?.pageTreeReadable == true) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                            )
+                        }
+
+                        if (!diagnostic?.stageSummary.isNullOrBlank()) {
+                            Text(
+                                text = stringResource(R.string.repair_stages, diagnostic?.stageSummary.orEmpty()),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
                         if (!diagnostic?.issueSummary.isNullOrBlank()) {
                             HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                             Text(
@@ -277,6 +304,36 @@ fun RepairPdfScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+                    }
+                }
+            }
+
+            repairResult?.let { repaired ->
+                Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(stringResource(R.string.repair_verified_output), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.repair_before_after_pages, repaired.sourcePages, repaired.recoveredPages))
+                        Text(
+                            stringResource(
+                                R.string.repair_applied_stages,
+                                if (repaired.headerRestored) stringResource(R.string.repair_stage_header_restored) else stringResource(R.string.repair_stage_header_preserved),
+                                if (repaired.eofRestored) stringResource(R.string.repair_stage_eof_restored) else stringResource(R.string.repair_stage_eof_preserved)
+                            ),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(stringResource(R.string.repair_preview_before), style = MaterialTheme.typography.labelMedium)
+                                PdfPagePreview(selectedPdfUri!!, 0, Modifier.fillMaxWidth().height(150.dp))
+                            }
+                            Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(stringResource(R.string.repair_preview_after), style = MaterialTheme.typography.labelMedium)
+                                PdfPagePreview(repairedUri!!, 0, Modifier.fillMaxWidth().height(150.dp))
+                            }
+                        }
+                        OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) {
+                            Text(stringResource(R.string.repair_done))
                         }
                     }
                 }
@@ -291,7 +348,7 @@ fun RepairPdfScreen(
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = 52.dp),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                enabled = !isProcessing && !isDiagnosing && selectedPdfUri != null && diagnostic != null
+                enabled = !isProcessing && !isDiagnosing && selectedPdfUri != null && diagnostic != null && repairResult == null
             ) {
                 if (isProcessing) {
                     CircularProgressIndicator(modifier = Modifier.size(24.dp), color = MaterialTheme.colorScheme.onPrimary)

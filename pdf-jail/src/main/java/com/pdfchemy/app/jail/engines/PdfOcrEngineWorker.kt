@@ -9,6 +9,7 @@ import android.system.OsConstants
 import androidx.core.graphics.createBitmap
 import com.pdfchemy.app.jail.CapabilityIo
 import com.pdfchemy.app.jail.JailMemory
+import com.pdfchemy.app.jail.OcrOptions
 import com.pdfchemy.app.jail.boundedFileOutput
 import com.pdfchemy.app.jail.ocr.OcrBackend
 import com.pdfchemy.app.jail.ocr.OcrBackendFactory
@@ -28,26 +29,36 @@ object PdfOcrEngineWorker {
         context: Context,
         sourceFd: ParcelFileDescriptor,
         targetFd: ParcelFileDescriptor,
-        language: OcrLanguage = OcrLanguage.ENGLISH,
+        paramsJson: String = "{}",
         onProgress: (Int, Int, Boolean) -> Unit = { _, _, _ -> }
     ): String {
         return try {
+            val options = OcrOptions.fromJson(paramsJson)
+            val language = OcrLanguage.requireModel(options.language)
             CapabilityIo.input(sourceFd.fileDescriptor).use {
                 PDDocument.load(it, JailMemory.settings())
             }.use { document ->
                 val count = document.numberOfPages
                 require(count in 1..SecurityLimits.MAX_OUTPUT_FILES) { "Page count quota exceeded" }
                 val originalText = PdfTextExtractorWorker.extractAllPagesText(document)
+                val selected = options.selectedPages(count)
+                val inRange = BooleanArray(count)
+                selected.forEach { inRange[it] = true }
                 val searchLayer = PdfReplacementText(document)
-                onProgress(0, count, false)
-                recognizePages(context, sourceFd, count, language, { index ->
-                    originalText[index].isBlank() && document.getPage(index).hasContents()
-                }) { index, recognized ->
+                var completed = 0
+                onProgress(0, selected.size, false)
+                recognizePages(
+                    context, sourceFd, count, language,
+                    needsOcr = { index ->
+                        inRange[index] && originalText[index].isBlank() && document.getPage(index).hasContents()
+                    },
+                    renderScale = options.renderScale
+                ) { index, recognized ->
                     if (recognized != null) appendSearchLayer(document, document.getPage(index), recognized, searchLayer)
-                    onProgress(index + 1, count, false)
+                    if (inRange[index]) onProgress(++completed, selected.size, false)
                 }
                 searchLayer.finish()
-                onProgress(count, count, true)
+                onProgress(selected.size, selected.size, true)
                 boundedFileOutput(targetFd.fileDescriptor).use { document.save(it) }
             }
             JSONObject().put("success", true).toString()
@@ -64,6 +75,7 @@ object PdfOcrEngineWorker {
         pageCount: Int,
         language: OcrLanguage,
         needsOcr: (Int) -> Boolean,
+        renderScale: Float = OcrOptions.DEFAULT_RENDER_SCALE,
         onPage: (Int, RecognizedPage?) -> Unit
     ) {
         require(pageCount in 0..SecurityLimits.MAX_OUTPUT_FILES)
@@ -76,7 +88,7 @@ object PdfOcrEngineWorker {
             require(renderer.pageCount == pageCount) { "Renderer page count mismatch" }
             OcrBackendFactory.create(context, language).use { backend ->
                 for (index in selected.indices) {
-                    val recognized = if (selected[index]) renderer.openPage(index).use { recognize(it, backend) } else null
+                    val recognized = if (selected[index]) renderer.openPage(index).use { recognize(it, backend, renderScale) } else null
                     onPage(index, recognized)
                 }
             }
@@ -94,8 +106,9 @@ object PdfOcrEngineWorker {
         }
     }
 
-    private fun recognize(page: PdfRenderer.Page, backend: OcrBackend): RecognizedPage {
-        val (width, height) = SecurityLimits.safeRenderSize(page.width.toDouble(), page.height.toDouble())
+    private fun recognize(page: PdfRenderer.Page, backend: OcrBackend, renderScale: Float): RecognizedPage {
+        val scale = minOf(renderScale.toDouble(), 2048.0 / maxOf(page.width, page.height))
+        val (width, height) = SecurityLimits.safeRenderSize(page.width.toDouble(), page.height.toDouble(), scale)
         val bitmap = createBitmap(width, height)
         try {
             bitmap.eraseColor(Color.WHITE)

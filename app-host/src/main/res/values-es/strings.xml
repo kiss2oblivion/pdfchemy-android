@@ -482,11 +482,6 @@
 <string name="reflow_reader_subtitle">Adapta el texto denso del PDF a un diseño de lectura cómodo para móviles.</string>
 <string name="select_pdf_for_reading">Abrir PDF en el Lector</string>
 <string name="menu_scan_document">Escanear Documentos</string>
-<string name="menu_scan_document_desc">Captura páginas con recorte inteligente de bordes y filtros de contraste</string>
-<string name="scan_camera_headline">Escáner de Documentos Inteligente</string>
-<string name="scan_camera_subtitle">Apunta con la cámara a documentos de papel. Recorta bordes automáticamente y optimiza el contraste.</string>
-<string name="action_start_camera_scan">Iniciar Escaneo con Cámara</string>
-<string name="action_import_from_gallery">Importar desde Galería</string>
 <string name="filter_original">Original</string>
 <string name="filter_magic_color">Color Mágico</string>
 <string name="filter_bw">Blanco y Negro</string>
@@ -591,15 +586,11 @@
     <!-- Office Exporter Strings -->
 <string name="title_office_exporter">Exportador de Office</string>
 <string name="banner_office_exporter_title">Exportar PDF a Office</string>
-<string name="banner_office_exporter_desc">Convierte tu PDF en documentos editables de Word, Excel o PowerPoint 100%% sin conexión.</string>
 <string name="step_select_pdf">1. Seleccionar documento PDF</string>
 <string name="btn_choose_pdf_file">Elegir documento PDF</string>
 <string name="tap_to_change_file">Toca para cambiar de archivo</string>
 <string name="tap_to_browse">Toca para explorar PDF desde el dispositivo</string>
 <string name="step_choose_format">2. Elegir formato de Office</string>
-<string name="info_word_export">Exporta párrafos, encabezados y saltos de página a un archivo estándar de Microsoft Word (.docx).</string>
-<string name="info_excel_export">Extrae tablas, datos numéricos y filas estructuradas en una hoja de cálculo de Microsoft Excel (.xlsx).</string>
-<string name="info_pptx_export">Transforma páginas en diapositivas de presentación con títulos y viñetas en Microsoft PowerPoint (.pptx).</string>
 <string name="converting_to_office">Convirtiendo a Office…</string>
 <string name="btn_export_office_file">Exportar como %1$s</string>
 <string name="title_office_export_success">Exportación completada</string>
@@ -983,12 +974,10 @@
 
     <!-- Form Builder / AcroForm Authoring -->
     <string name="menu_form_builder">Creador de Formularios Interactivos</string>
-    <string name="menu_form_builder_desc">Convierte PDFs estáticos en formularios rellenables con campos de texto, casillas y menús desplegables</string>
     <string name="form_builder_title">Creador de Campos de Formulario</string>
     <string name="form_builder_tool_text">Campo de Texto</string>
     <string name="form_builder_tool_checkbox">Casilla de Verificación</string>
     <string name="form_builder_tool_dropdown">Menú Desplegable</string>
-    <string name="form_builder_hint">Toca cualquier parte de la página para insertar un campo</string>
     <string name="form_builder_field_name_label">Nombre del Campo</string>
     <string name="form_builder_options_label">Opciones (separadas por coma)</string>
     <string name="form_builder_default_value_label">Valor Predeterminado</string>
@@ -1162,12 +1151,10 @@
     <string name="btn_indent_bookmark">Aumentar sangría</string>
     <string name="btn_outdent_bookmark">Reducir sangría</string>
     <string name="pki_dialog_title">Aplicar firma digital PKI</string>
-    <string name="pki_dialog_desc">Firma este documento criptográficamente para verificar su autenticidad e integridad frente a alteraciones.</string>
     <string name="pki_keystore_load">Cargar almacén de claves (.p12 / .pfx)</string>
     <string name="pki_keystore_loaded">Almacén de claves: %1$s</string>
     <string name="pki_keystore_remove">Borrar almacén de claves</string>
     <string name="pki_keystore_password">Contraseña del almacén de claves</string>
-    <string name="pki_ephemeral_notice">Usando certificado efímero RSA-2048 en el dispositivo. Carga un almacén de claves .p12/.pfx arriba para cumplimiento PKI empresarial.</string>
     <string name="pki_signer_name">Nombre del firmante</string>
     <string name="pki_reason">Motivo</string>
     <string name="pki_location">Ubicación</string>
@@ -1322,7 +1309,6 @@
     <string name="placeholder_example_mb">p. ej. 1.5</string>
     <string name="markdown_stats_words_chars">%1$d palabras · %2$d caracteres</string>
     <string name="metadata_clean_document">Documento limpio — no se detectaron metadatos de seguimiento personal.</string>
-    <string name="ocr_info_body">Los documentos escaneados e imágenes con texto se indexarán con una capa de texto invisible de alta precisión. Podrás seleccionar, copiar y buscar palabras en cualquier parte del nuevo PDF.</string>
     <string name="select_pdf_extract_images">Selecciona un PDF para extraer todas las imágenes incrustadas.</string>
     <string name="custom_stamp_placeholder">p. ej. REVISADO, COPIA, CONFIDENCIAL</string>
     <string name="quick_fill_dialog_text_title">Texto para insertar</string>

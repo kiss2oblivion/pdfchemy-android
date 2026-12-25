@@ -48,6 +48,8 @@ class PdfRepairEngineTest {
         assertTrue(diagResult.isSuccess)
         val diag = diagResult.getOrThrow()
         assertFalse("Truncated PDF should be detected as missing EOF", diag.hasValidEof)
+        assertTrue(diag.pageTreeReadable)
+        assertTrue(diag.stageSummary.contains("EOF missing"))
 
         // Repair
         val destFile = File(context.cacheDir, "repaired_test_out.pdf")
@@ -55,11 +57,35 @@ class PdfRepairEngineTest {
 
         val repairResult = PdfRepairEngine.repairPdf(context, corruptedUri, destUri)
         assertTrue(repairResult.isSuccess)
+        val repaired = repairResult.getOrThrow()
+        assertEquals(1, repaired.sourcePages)
+        assertEquals(1, repaired.recoveredPages)
+        assertFalse(repaired.headerRestored)
+        assertTrue(repaired.eofRestored)
+        assertTrue(repaired.rebuildVerified)
         assertTrue(destFile.exists() && destFile.length() > 0)
 
         // Verify repaired file loads cleanly
         val repairedDoc = PDDocument.load(destFile)
         assertTrue(repairedDoc.numberOfPages >= 1)
         repairedDoc.close()
+    }
+
+    @Test
+    fun unrecoverableInputFailsWithoutOutput() = runBlocking {
+        val source = File(context.cacheDir, "unrecoverable_repair.pdf")
+        source.writeBytes("not a PDF and has no recoverable objects".toByteArray())
+        val output = File(context.cacheDir, "unrecoverable_repair_output.pdf")
+        output.delete()
+
+        val diagnostic = PdfRepairEngine.diagnosePdf(context, Uri.fromFile(source)).getOrThrow()
+        assertFalse(diagnostic.pageTreeReadable)
+        assertEquals(0, diagnostic.recoveredPages)
+        assertFalse(diagnostic.hasValidHeader)
+        assertFalse(diagnostic.hasValidEof)
+
+        val result = PdfRepairEngine.repairPdf(context, Uri.fromFile(source), Uri.fromFile(output))
+        assertTrue(result.isFailure)
+        assertFalse("Unrecoverable input must not publish a partial PDF", output.exists() && output.length() > 0L)
     }
 }

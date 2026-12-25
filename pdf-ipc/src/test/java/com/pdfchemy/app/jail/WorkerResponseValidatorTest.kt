@@ -496,10 +496,20 @@ class WorkerResponseValidatorTest {
 
     @Test
     fun repairApplyContractParsed() {
-        val valid = "{\"success\": true, \"recoveredPages\": 12}"
+        val valid = "{\"success\":true,\"sourcePages\":10,\"recoveredPages\":12,\"headerRestored\":true,\"eofRestored\":false,\"rebuildVerified\":true}"
         val c = WorkerResponseValidator.validate("REPAIR_APPLY", valid) as RepairApplyContract
         assertTrue(c.success)
+        assertEquals(10, c.sourcePages)
         assertEquals(12, c.recoveredPages)
+        assertTrue(c.headerRestored)
+        assertFalse(c.eofRestored)
+        assertTrue(c.rebuildVerified)
+    }
+
+    @Test
+    fun repairApplyRejectsEmptyOrUnverifiedOutput() {
+        assertRejected { WorkerResponseValidator.validate("REPAIR_APPLY", "{\"success\":true,\"sourcePages\":0,\"recoveredPages\":0,\"headerRestored\":false,\"eofRestored\":false,\"rebuildVerified\":true}") }
+        assertRejected { WorkerResponseValidator.validate("REPAIR_APPLY", "{\"success\":true,\"sourcePages\":1,\"recoveredPages\":1,\"headerRestored\":false,\"eofRestored\":false,\"rebuildVerified\":false}") }
     }
 
     @Test

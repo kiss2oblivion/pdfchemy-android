@@ -483,11 +483,6 @@
 <string name="reflow_reader_subtitle">Reorganizează textul dens al PDF-ului într-un format de citire optim pentru telefon.</string>
 <string name="select_pdf_for_reading">Deschide PDF în Cititor</string>
 <string name="menu_scan_document">Scanează Documente</string>
-<string name="menu_scan_document_desc">Capturează documente cu decupare automată a marginilor și filtre de contrast</string>
-<string name="scan_camera_headline">Scanner Inteligent de Documente</string>
-<string name="scan_camera_subtitle">Îndreaptă camera către documentele pe hârtie. Decupează automat marginile și optimizează contrastul.</string>
-<string name="action_start_camera_scan">Pornește Scanarea cu Camera</string>
-<string name="action_import_from_gallery">Importă din Galerie</string>
 <string name="filter_original">Original</string>
 <string name="filter_magic_color">Culoare Magică</string>
 <string name="filter_bw">Alb-Negru</string>
@@ -592,15 +587,11 @@
     <!-- Office Exporter Strings -->
 <string name="title_office_exporter">Exportator Office</string>
 <string name="banner_office_exporter_title">Exportă PDF în Office</string>
-<string name="banner_office_exporter_desc">Convertește PDF-ul în fișiere editabile Word, Excel sau PowerPoint 100%% offline.</string>
 <string name="step_select_pdf">1. Selectează documentul PDF</string>
 <string name="btn_choose_pdf_file">Alege documentul PDF</string>
 <string name="tap_to_change_file">Apasă pentru a schimba fișierul</string>
 <string name="tap_to_browse">Apasă pentru a căuta PDF pe dispozitiv</string>
 <string name="step_choose_format">2. Alege formatul Office</string>
-<string name="info_word_export">Exportă paragrafe, titluri și întreruperi de pagină într-un fișier Microsoft Word (.docx).</string>
-<string name="info_excel_export">Extrage tabele și date structurate într-o foaie de calcul Microsoft Excel (.xlsx).</string>
-<string name="info_pptx_export">Transformă paginile în diapozitive de prezentare în Microsoft PowerPoint (.pptx).</string>
 <string name="converting_to_office">Se convertește în Office…</string>
 <string name="btn_export_office_file">Exportă ca %1$s</string>
 <string name="title_office_export_success">Export finalizat</string>
@@ -984,12 +975,10 @@
 
     <!-- Form Builder / AcroForm Authoring -->
     <string name="menu_form_builder">Creator Formulare Interactive</string>
-    <string name="menu_form_builder_desc">Transformă PDF-urile simple în formulare completabile cu câmpuri text, bife și liste</string>
     <string name="form_builder_title">Creator Câmpuri Formular</string>
     <string name="form_builder_tool_text">Câmp Text</string>
     <string name="form_builder_tool_checkbox">Căsuță de Bifare</string>
     <string name="form_builder_tool_dropdown">Listă Derulantă</string>
-    <string name="form_builder_hint">Atinge oriunde pe pagină pentru a plasa un câmp interactiv</string>
     <string name="form_builder_field_name_label">Nume Câmp</string>
     <string name="form_builder_options_label">Opțiuni (separate prin virgulă)</string>
     <string name="form_builder_default_value_label">Valoare Implicită</string>
@@ -1164,12 +1153,10 @@
     <string name="btn_indent_bookmark">Mărește indentarea</string>
     <string name="btn_outdent_bookmark">Micșorează indentarea</string>
     <string name="pki_dialog_title">Aplică semnătură digitală PKI</string>
-    <string name="pki_dialog_desc">Semnează criptografic acest document pentru a garanta autenticitatea și detectarea oricărei modificări.</string>
     <string name="pki_keystore_load">Încarcă depozit de chei (.p12 / .pfx)</string>
     <string name="pki_keystore_loaded">Depozit de chei: %1$s</string>
     <string name="pki_keystore_remove">Elimină depozit de chei</string>
     <string name="pki_keystore_password">Parolă depozit de chei</string>
-    <string name="pki_ephemeral_notice">Se utilizează certificat efemer RSA-2048 pe dispozitiv. Încarcă un depozit .p12/.pfx mai sus pentru conformitate PKI corporativă.</string>
     <string name="pki_signer_name">Nume semnatar</string>
     <string name="pki_reason">Motiv</string>
     <string name="pki_location">Locație</string>
@@ -1324,7 +1311,6 @@
     <string name="placeholder_example_mb">ex. 1.5</string>
     <string name="markdown_stats_words_chars">%1$d cuvinte · %2$d caractere</string>
     <string name="metadata_clean_document">Document curat — zero metadate personale de urmărire detectate.</string>
-    <string name="ocr_info_body">Documentele scanate și imaginile cu text vor fi indexate cu un strat de text invizibil, de înaltă precizie. Vei putea selecta, copia și căuta cuvinte oriunde în noul PDF.</string>
     <string name="select_pdf_extract_images">Selectează un PDF pentru a extrage toate imaginile încorporate.</string>
     <string name="custom_stamp_placeholder">ex. VERIFICAT, COPIE, CONFIDENȚIAL</string>
     <string name="quick_fill_dialog_text_title">Text de plasat</string>

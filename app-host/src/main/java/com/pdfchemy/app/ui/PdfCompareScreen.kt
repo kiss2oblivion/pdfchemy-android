@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.sp
 import com.pdfchemy.app.R
 import com.pdfchemy.app.logic.DocumentDiffSummary
 import com.pdfchemy.app.logic.PdfDiffEngine
+import com.pdfchemy.app.logic.VisualDiffStatus
 import com.pdfchemy.app.utils.FileUtils
 import com.pdfchemy.app.logic.DocumentActions
 import com.pdfchemy.app.logic.StagedSelectionOwner
@@ -356,6 +357,13 @@ fun PdfCompareScreen(
                                 fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            if (summary.inconclusivePages > 0) {
+                                Text(
+                                    stringResource(R.string.compare_inconclusive_count, summary.inconclusivePages),
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
 
                         // View Mode Toggle
@@ -398,7 +406,12 @@ fun PdfCompareScreen(
                                 contentScale = ContentScale.Fit
                             )
                         } else {
-                            Text(stringResource(R.string.no_visual_diff_available), color = Color.Gray)
+                            val message = if (currentDiff?.visualDiffStatus == VisualDiffStatus.UNKNOWN) {
+                                R.string.visual_diff_unknown
+                            } else {
+                                R.string.visual_diff_preview_unavailable
+                            }
+                            Text(stringResource(message), color = Color.Gray)
                         }
                     } else {
                         if (currentDiff == null || currentDiff.textAddedLines.isEmpty() && currentDiff.textRemovedLines.isEmpty()) {

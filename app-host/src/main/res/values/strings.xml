@@ -500,11 +500,22 @@
 <string name="reflow_reader_subtitle">Reflow dense PDF text into a comfortable mobile reading layout.</string>
 <string name="select_pdf_for_reading">Open PDF in Reader</string>
 <string name="menu_scan_document">Scan Documents</string>
-<string name="menu_scan_document_desc">Capture physical pages with camera auto-edge cropping and contrast filters</string>
-<string name="scan_camera_headline">Smart Document Scanner</string>
-<string name="scan_camera_subtitle">Point camera at paper documents. Automatically crops borders, corrects perspective, and optimizes contrast.</string>
-<string name="action_start_camera_scan">Start Camera Scan</string>
-<string name="action_import_from_gallery">Import from Gallery</string>
+<string name="menu_scan_document_desc">Capture with smart scan or local camera, then crop, rotate, filter, and combine pages</string>
+<string name="scan_camera_headline">Document Scanner</string>
+<string name="scan_camera_subtitle">Smart scan offers automatic crop and perspective correction. Local camera and gallery imports support manual crop and rotation instead.</string>
+<string name="action_start_camera_scan">Smart Scan (Automatic Crop)</string>
+<string name="action_local_camera_scan">Camera Without Smart Scan</string>
+<string name="action_import_from_gallery">Import Images (Manual Crop)</string>
+<string name="desc_add_camera_page">Add camera page</string>
+<string name="action_crop_rotate_scan">Crop and Rotate Page</string>
+<string name="desc_scan_edit_preview">Edited scan preview</string>
+<string name="scan_manual_edit_note">Local capture uses manual crop and rotation; it does not claim automatic perspective correction.</string>
+<string name="scan_crop_margin_left">Crop left: %1$d%%</string>
+<string name="scan_crop_margin_top">Crop top: %1$d%%</string>
+<string name="scan_crop_margin_right">Crop right: %1$d%%</string>
+<string name="scan_crop_margin_bottom">Crop bottom: %1$d%%</string>
+<string name="action_apply_scan_edit">Apply Page Edit</string>
+<string name="action_rotate_scan">Rotate 90°</string>
 <string name="filter_original">Original</string>
 <string name="filter_magic_color">Magic Color</string>
 <string name="filter_bw">B &amp; W</string>
@@ -611,6 +622,9 @@
 <string name="compare_results_title">Comparison Results</string>
 <string name="compare_summary_counts" tools:ignore="PluralsCandidate">%1$d Modified Pages • %2$d Identical Pages</string>
 <string name="no_visual_diff_available">Pages are visually identical.</string>
+<string name="visual_diff_unknown">Visual comparison failed; this page is not counted as identical.</string>
+<string name="visual_diff_preview_unavailable">Visual preview unavailable.</string>
+    <string name="compare_inconclusive_count">Visual comparison unavailable for %1$d page(s)</string>
 <string name="label_added_lines">Added Lines (+)</string>
 <string name="label_removed_lines">Removed Lines (-)</string>
 <string name="no_text_changes_detected">No text differences detected on this page.</string>
@@ -624,9 +638,9 @@
 <string name="tap_to_change_file">Tap to choose a different PDF</string>
 <string name="tap_to_browse">Tap to browse PDF from device</string>
 <string name="step_choose_format">2. Choose Office Format</string>
-<string name="info_word_export">Exports selectable PDF text as editable Word (.docx) paragraphs. It also extracts headings and basic text styling when recognizable. Run OCR first for scanned text. Graphics are omitted.</string>
-<string name="info_excel_export">Rebuilds table cells from positioned PDF text. Keeps blank cells and preserves identifiers with leading zeros.</string>
-<string name="info_pptx_export">Places each PDF page on a slide as an image to preserve its appearance.</string>
+<string name="info_word_export">Extracts headings, paragraphs, bold text, images, and source page dimensions into a Microsoft Word (.docx) file. Complex layout and styling may differ from the PDF.</string>
+<string name="info_excel_export">Extracts positioned table cells into one Microsoft Excel (.xlsx) worksheet per PDF page, with numeric values where recognized. Merged cells and complex styling are not preserved.</string>
+<string name="info_pptx_export">Renders each PDF page as an image on a Microsoft PowerPoint (.pptx) slide. Slide text and objects are not editable.</string>
 <string name="pptx_page_images">Page images</string>
 <string name="pptx_editable_text">Editable text</string>
 <string name="info_pptx_editable_text">Places selectable PDF text in editable text boxes. Slides with text omit graphics. Pages without selectable text become images.</string>
@@ -813,6 +827,20 @@
 <string name="title_repair_success">PDF Repaired</string>
 <string name="desc_repair_success" tools:ignore="PluralsCandidate">Successfully recovered %1$d pages and rebuilt clean syntax</string>
 <string name="error_repair_failed">Repair Failed</string>
+    <string name="repair_page_tree">Original page tree</string>
+    <string name="repair_stage_readable">Readable</string>
+    <string name="repair_stage_not_readable">Not readable</string>
+    <string name="repair_stages">Recovery stages: %1$s</string>
+    <string name="repair_verified_output">Verified repaired output</string>
+    <string name="repair_before_after_pages">Pages before repair: %1$d; after repair: %2$d</string>
+    <string name="repair_applied_stages">%1$s; %2$s; rebuilt PDF reopened successfully</string>
+    <string name="repair_stage_header_restored">Header restored</string>
+    <string name="repair_stage_header_preserved">Header preserved</string>
+    <string name="repair_stage_eof_restored">EOF marker restored</string>
+    <string name="repair_stage_eof_preserved">EOF marker preserved</string>
+    <string name="repair_preview_before">Before</string>
+    <string name="repair_preview_after">After</string>
+    <string name="repair_done">Done</string>
 
 <string name="menu_grayscale_optimizer">Monochrome &amp; Grayscale</string>
 <string name="menu_grayscale_optimizer_desc">Convert to 8-bit gray or high-contrast B&amp;W to save ink</string>
@@ -1043,12 +1071,12 @@
     <string name="tts_next_paragraph">Next</string>
 
     <string name="menu_form_builder">Interactive Form Builder</string>
-    <string name="menu_form_builder_desc">Convert flat PDFs into genuine fillable PDF forms with text fields, checkboxes, and dropdowns</string>
+    <string name="menu_form_builder_desc">Create fillable PDFs with text fields, checkboxes, dropdowns, radio groups, signatures, and editable field geometry</string>
     <string name="form_builder_title">Form Field Builder</string>
     <string name="form_builder_tool_text">Text Field</string>
     <string name="form_builder_tool_checkbox">Checkbox</string>
     <string name="form_builder_tool_dropdown">Dropdown</string>
-    <string name="form_builder_hint">Tap anywhere on the page to insert an interactive field</string>
+    <string name="form_builder_hint">Tap to add or select; tap a selected field to edit. Drag fields to move and use the corner handle to resize.</string>
     <string name="form_builder_field_name_label">Field Name</string>
     <string name="form_builder_options_label">Options (comma-separated)</string>
     <string name="form_builder_default_value_label">Default Value</string>
@@ -1058,6 +1086,15 @@
     <string name="form_builder_success">Fillable PDF Created Successfully!</string>
     <string name="form_builder_no_fields_warn">Please place at least one interactive form field before saving.</string>
     <string name="form_builder_delete_field">Delete Field</string>
+    <string name="form_builder_duplicate_field">Duplicate</string>
+    <string name="form_builder_resize_field">Resize selected field</string>
+    <string name="form_builder_radio_value_label">Radio option export value</string>
+    <string name="form_builder_radio_selected">Selected by default</string>
+    <string name="form_builder_x_percent">X %</string>
+    <string name="form_builder_y_percent">Y %</string>
+    <string name="form_builder_width_percent">Width %</string>
+    <string name="form_builder_height_percent">Height %</string>
+    <string name="form_builder_invalid_fields">Check field names, radio values, and geometry. Names and radio values must be unique where required.</string>
     <string name="settings_vanguard">Vanguard Zero-Trust Shield</string>
     <string name="settings_vanguard_desc">Block PDFs containing embedded scripts, process launch hooks, or auto-run actions</string>
     <string name="vanguard_blocked_title">Document Blocked by Vanguard</string>
@@ -1207,12 +1244,13 @@
     <string name="menu_read_pdf_desc">Read and annotate documents</string>
     <string name="menu_home">Home</string>
     <string name="pki_dialog_title">Apply PKI Digital Signature</string>
-    <string name="pki_dialog_desc">Cryptographically sign this document to verify authenticity and tamper-evidence.</string>
+    <string name="pki_dialog_desc">Add an RSA/SHA-256 cryptographic signature for tamper evidence. A signature alone does not establish a trusted identity.</string>
     <string name="pki_keystore_load">Load Keystore (.p12 / .pfx)</string>
     <string name="pki_keystore_loaded">Keystore: %1$s</string>
     <string name="pki_keystore_remove">Clear Keystore</string>
     <string name="pki_keystore_password">Keystore Password</string>
-    <string name="pki_ephemeral_notice">Using ephemeral on-device RSA-2048 certificate. Load a .p12/.pfx keystore above for enterprise PKI compliance.</string>
+    <string name="pki_ephemeral_notice">Without an imported keystore, PDFchemy creates a temporary self-signed RSA-2048 certificate. It does not establish a trusted identity.</string>
+    <string name="pki_trust_boundary">Trust boundary: imported RSA keys and certificate chains are embedded, but chain trust is not validated. Signing time comes from this device. Trusted timestamps, revocation/DSS material, long-term validation, and ECDSA are not currently provided.</string>
     <string name="pki_signer_name">Signer Name</string>
     <string name="pki_reason">Reason</string>
     <string name="pki_location">Location</string>
@@ -1369,7 +1407,10 @@
     <string name="placeholder_example_mb">e.g. 1.5</string>
     <string name="markdown_stats_words_chars" tools:ignore="PluralsCandidate">%1$d words · %2$d chars</string>
     <string name="metadata_clean_document">Clean document — zero personal tracking metadata detected.</string>
-    <string name="ocr_info_body">Pages without readable text receive a searchable text layer. Existing text and page artwork stay in the PDF.</string>
+    <string name="ocr_info_body">Adds an invisible text layer to selected pages without existing readable text. Preserves original page content and uses a bundled offline model.</string>
+    <string name="ocr_page_range_label">Pages to OCR</string>
+    <string name="ocr_page_range_hint">Blank for all pages, or enter ranges such as 1-3, 5</string>
+    <string name="ocr_quality_label">Recognition render quality</string>
     <string name="select_pdf_extract_images">Select a PDF to extract all embedded images.</string>
     <string name="custom_stamp_placeholder">e.g. REVIEWED, COPY, CONFIDENTIAL</string>
     <string name="quick_fill_dialog_text_title">Text to Place</string>

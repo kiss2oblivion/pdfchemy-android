@@ -228,7 +228,9 @@ data class RepairDiagnoseContract(
     val hasValidEof: Boolean,
     val recoveredPages: Int,
     val isEncrypted: Boolean,
-    val issueSummary: String
+    val pageTreeReadable: Boolean,
+    val issueSummary: String,
+    val stageSummary: String
 ) : OperationContract
 
 /**
@@ -236,7 +238,11 @@ data class RepairDiagnoseContract(
  */
 data class RepairApplyContract(
     val success: Boolean = true,
-    val recoveredPages: Int
+    val sourcePages: Int,
+    val recoveredPages: Int,
+    val headerRestored: Boolean,
+    val eofRestored: Boolean,
+    val rebuildVerified: Boolean
 ) : OperationContract
 
 /**

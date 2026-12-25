@@ -474,11 +474,6 @@
 <string name="reflow_reader_subtitle">重排密集 PDF 文本以获得适合手机屏幕的舒适阅读体验。</string>
 <string name="select_pdf_for_reading">在阅读器中打开 PDF</string>
 <string name="menu_scan_document">扫描文档</string>
-<string name="menu_scan_document_desc">通过自动切边和对比度滤镜用相机拍摄纸质文档</string>
-<string name="scan_camera_headline">智能文档扫描仪</string>
-<string name="scan_camera_subtitle">将相机对准纸张。自动裁剪边缘、矫正透视畸变并优化黑白对比度。</string>
-<string name="action_start_camera_scan">开始相机扫描</string>
-<string name="action_import_from_gallery">从相册导入</string>
 <string name="filter_original">原图</string>
 <string name="filter_magic_color">魔法色彩</string>
 <string name="filter_bw">黑白增强</string>
@@ -583,15 +578,11 @@
     <!-- Office Exporter Strings -->
 <string name="title_office_exporter">Office 导出工具</string>
 <string name="banner_office_exporter_title">导出 PDF 至 Office</string>
-<string name="banner_office_exporter_desc">100%% 离线将 PDF 转换为可编辑的 Word、Excel 或 PowerPoint 文件。</string>
 <string name="step_select_pdf">1. 选择 PDF 文档</string>
 <string name="btn_choose_pdf_file">选择 PDF 文档</string>
 <string name="tap_to_change_file">点击选择其他文件</string>
 <string name="tap_to_browse">从设备浏览 PDF</string>
 <string name="step_choose_format">2. 选择 Office 格式</string>
-<string name="info_word_export">将段落、标题与分页符导出为标准 Microsoft Word (.docx) 文档。</string>
-<string name="info_excel_export">提取结构化表格和数值数据至 Microsoft Excel (.xlsx) 电子表格。</string>
-<string name="info_pptx_export">将页面转换为包含标题与项目符号的 Microsoft PowerPoint (.pptx) 演示文稿。</string>
 <string name="converting_to_office">正在转换为 Office 格式…</string>
 <string name="btn_export_office_file">导出为 %1$s</string>
 <string name="title_office_export_success">导出完成</string>
@@ -975,12 +966,10 @@
 
     <!-- Form Builder / AcroForm Authoring -->
     <string name="menu_form_builder">交互式表单构建器</string>
-    <string name="menu_form_builder_desc">将静态PDF转换为包含文本框、复选框和下拉列表的可填写PDF表单</string>
     <string name="form_builder_title">表单字段构建器</string>
     <string name="form_builder_tool_text">文本框</string>
     <string name="form_builder_tool_checkbox">复选框</string>
     <string name="form_builder_tool_dropdown">下拉列表</string>
-    <string name="form_builder_hint">点击页面任意位置插入交互式表单字段</string>
     <string name="form_builder_field_name_label">字段名称</string>
     <string name="form_builder_options_label">选项（逗号分隔）</string>
     <string name="form_builder_default_value_label">默认值</string>
@@ -1153,12 +1142,10 @@
     <string name="btn_indent_bookmark">增加缩进</string>
     <string name="btn_outdent_bookmark">减少缩进</string>
     <string name="pki_dialog_title">应用PKI数字签名</string>
-    <string name="pki_dialog_desc">对文档进行密码学签名，以验证真实性并防止篡改。</string>
     <string name="pki_keystore_load">加载密钥库 (.p12 / .pfx)</string>
     <string name="pki_keystore_loaded">密钥库：%1$s</string>
     <string name="pki_keystore_remove">清除密钥库</string>
     <string name="pki_keystore_password">密钥库密码</string>
-    <string name="pki_ephemeral_notice">当前使用设备临时生成的 RSA-2048 证书。如需企业级 PKI 合规，请在上方加载 .p12/.pfx 密钥库。</string>
     <string name="pki_signer_name">签名者姓名</string>
     <string name="pki_reason">签署事由</string>
     <string name="pki_location">地点</string>
@@ -1313,7 +1300,6 @@
     <string name="placeholder_example_mb">例如 1.5</string>
     <string name="markdown_stats_words_chars">%1$d 词 · %2$d 字符</string>
     <string name="metadata_clean_document">文档干净 — 未检测到个人跟踪元数据。</string>
-    <string name="ocr_info_body">扫描文档和文字图片将被索引并嵌入一层不可见的高精度文本层。您可以在新 PDF 中的任何位置选择、复制和搜索文字。</string>
     <string name="select_pdf_extract_images">选择一个 PDF 以提取所有嵌入的图片。</string>
     <string name="custom_stamp_placeholder">例如 已审核、副本、机密</string>
     <string name="quick_fill_dialog_text_title">要放置的文本</string>

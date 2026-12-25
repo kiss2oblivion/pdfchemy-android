@@ -17,6 +17,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.horizontalScroll
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,6 +54,8 @@ import com.pdfchemy.app.R
 import com.pdfchemy.app.logic.AcroFormEngine
 import com.pdfchemy.app.logic.FormFieldType
 import com.pdfchemy.app.logic.InteractiveFieldSpec
+import com.pdfchemy.app.logic.InteractiveFieldRules
+import com.pdfchemy.app.utils.AppLogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -73,13 +77,14 @@ fun FormBuilderScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var selectedPdfUri by remember { mutableStateOf<Uri?>(initialPdfUri) }
-    var currentPageIndex by remember { mutableIntStateOf(0) }
+    var selectedPdfUri by rememberSaveable { mutableStateOf<Uri?>(initialPdfUri) }
+    var currentPageIndex by rememberSaveable { mutableIntStateOf(0) }
     var isSaving by remember { mutableStateOf(false) }
 
-    var selectedTool by remember { mutableStateOf(FormBuilderToolType.TEXT) }
-    val placedFields = remember { mutableStateListOf<InteractiveFieldSpec>() }
-    var savedFields by remember { mutableStateOf<List<InteractiveFieldSpec>>(emptyList()) }
+    var selectedTool by rememberSaveable { mutableStateOf(FormBuilderToolType.TEXT) }
+    val placedFields = rememberSaveable(saver = FormBuilderState.snapshotSaver) { mutableStateListOf() }
+    var selectedFieldIndex by rememberSaveable { mutableIntStateOf(-1) }
+    val savedFields = rememberSaveable(saver = FormBuilderState.snapshotSaver) { mutableStateListOf() }
 
     // Dialog state for creating / editing field
     var pendingTapRatio by remember { mutableStateOf<Pair<Float, Float>?>(null) }
@@ -87,6 +92,12 @@ fun FormBuilderScreen(
     var fieldNameInput by remember { mutableStateOf("") }
     var defaultValueInput by remember { mutableStateOf("") }
     var dropdownOptionsInput by remember { mutableStateOf("") }
+    var radioSelectedInput by remember { mutableStateOf(false) }
+    var fieldXInput by remember { mutableStateOf("") }
+    var fieldYInput by remember { mutableStateOf("") }
+    var fieldWidthInput by remember { mutableStateOf("") }
+    var fieldHeightInput by remember { mutableStateOf("") }
+    var fieldInputInvalid by remember { mutableStateOf(false) }
 
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
 
@@ -95,11 +106,25 @@ fun FormBuilderScreen(
     val currentPageBitmap = preview.bitmap
     val isRenderingPage = preview.loading
 
+    fun beginEdit(field: InteractiveFieldSpec) {
+        editingField = field
+        fieldNameInput = field.name
+        defaultValueInput = field.defaultValue
+        dropdownOptionsInput = field.options.joinToString(", ")
+        radioSelectedInput = field.defaultValue.isNotEmpty()
+        fieldXInput = (field.xRatio * 100).toString()
+        fieldYInput = (field.yRatio * 100).toString()
+        fieldWidthInput = (field.widthRatio * 100).toString()
+        fieldHeightInput = (field.heightRatio * 100).toString()
+        fieldInputInvalid = false
+    }
+
     val filePickerLauncher = rememberVanguardPdfPicker { uri ->
         selectedPdfUri = uri
         currentPageIndex = 0
         placedFields.clear()
-        savedFields = emptyList()
+        selectedFieldIndex = -1
+        savedFields.clear()
     }
 
     val draftExit = remember { DocumentDraftExit() }
@@ -127,7 +152,8 @@ fun FormBuilderScreen(
                     )
                     com.pdfchemy.app.logic.OutputPolicy.finalizeOutput(context, destUri, success)
                     if (success) {
-                        savedFields = fieldsToSave
+                        savedFields.clear()
+                        savedFields.addAll(fieldsToSave)
                         val next = draftExit.finishSave(placedFields.toList() == fieldsToSave)
                         if (next != null) proceed(next)
                         Toast.makeText(context, context.getString(R.string.form_builder_success), Toast.LENGTH_LONG).show()
@@ -153,7 +179,7 @@ fun FormBuilderScreen(
     }
 
     fun requestExit(action: DraftExit) {
-        if (!isSaving) draftExit.request(action, placedFields.toList() != savedFields, ::proceed)
+        if (!isSaving) draftExit.request(action, placedFields.toList() != savedFields.toList(), ::proceed)
     }
     BackHandler { requestExit(DraftExit.BACK) }
     draftExit.Confirm(
@@ -241,6 +267,8 @@ fun FormBuilderScreen(
                             onClick = {
                                 if (placedFields.isEmpty()) {
                                     Toast.makeText(context, context.getString(R.string.form_builder_no_fields_warn), Toast.LENGTH_SHORT).show()
+                                } else if (runCatching { InteractiveFieldRules.requireValid(placedFields.toList()) }.isFailure) {
+                                    Toast.makeText(context, context.getString(R.string.form_builder_invalid_fields), Toast.LENGTH_LONG).show()
                                 } else {
                                     val suggestedName = com.pdfchemy.app.logic.FileUtil.generateSuggestedName(context, selectedPdfUri, "fillable")
                                     saveFileLauncher.launch(suggestedName)
@@ -420,6 +448,12 @@ fun FormBuilderScreen(
                         leadingIcon = { Icon(Icons.Rounded.ArrowDropDownCircle, contentDescription = null, modifier = Modifier.size(18.dp)) }
                     )
                     FilterChip(
+                        selected = selectedTool == FormBuilderToolType.RADIO,
+                        onClick = { selectedTool = FormBuilderToolType.RADIO },
+                        label = { Text(stringResource(R.string.form_builder_tool_radio)) },
+                        leadingIcon = { Icon(Icons.Rounded.RadioButtonChecked, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                    )
+                    FilterChip(
                         selected = selectedTool == FormBuilderToolType.SIGNATURE,
                         onClick = { selectedTool = FormBuilderToolType.SIGNATURE },
                         label = { Text(stringResource(R.string.form_builder_tool_signature)) },
@@ -462,40 +496,46 @@ fun FormBuilderScreen(
                                     .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
                                     .onSizeChanged { canvasSize = it }
                                     .pointerInput(bmp, currentPageIndex, selectedTool) {
-                                        detectTapGestures { offset ->
-                                            if (canvasSize.width > 0 && canvasSize.height > 0) {
-                                                val tapXRatio = offset.x / canvasSize.width.toFloat()
-                                                val tapYRatio = offset.y / canvasSize.height.toFloat()
-
-                                                // Check if tapped inside an existing field
-                                                val hitField = placedFields.firstOrNull { spec ->
-                                                    spec.pageIndex == currentPageIndex &&
-                                                    tapXRatio >= spec.xRatio && tapXRatio <= (spec.xRatio + spec.widthRatio) &&
-                                                    tapYRatio >= spec.yRatio && tapYRatio <= (spec.yRatio + spec.heightRatio)
-                                                }
-
-                                                if (hitField != null) {
-                                                    editingField = hitField
-                                                    fieldNameInput = hitField.name
-                                                    defaultValueInput = hitField.defaultValue
-                                                    dropdownOptionsInput = hitField.options.joinToString(", ")
-                                                } else {
-                                                    // New field creation
+                                        fun fieldAt(offset: Offset): Int {
+                                            if (canvasSize.width <= 0 || canvasSize.height <= 0) return -1
+                                            val x = offset.x / canvasSize.width.toFloat()
+                                            val y = offset.y / canvasSize.height.toFloat()
+                                            return placedFields.indexOfLast { spec ->
+                                                spec.pageIndex == currentPageIndex && x >= spec.xRatio && x <= spec.xRatio + spec.widthRatio &&
+                                                    y >= spec.yRatio && y <= spec.yRatio + spec.heightRatio
+                                            }
+                                        }
+                                        detectTapGestures(
+                                            onDoubleTap = { offset ->
+                                                placedFields.getOrNull(fieldAt(offset))?.let(::beginEdit)
+                                            },
+                                            onTap = { offset ->
+                                                val hitIndex = fieldAt(offset)
+                                                if (hitIndex >= 0) {
+                                                    if (selectedFieldIndex == hitIndex) beginEdit(placedFields[hitIndex])
+                                                    else selectedFieldIndex = hitIndex
+                                                } else if (canvasSize.width > 0 && canvasSize.height > 0) {
+                                                    selectedFieldIndex = -1
                                                     val fieldNum = placedFields.size + 1
-                                                    val defaultName = when (selectedTool) {
+                                                    fieldNameInput = when (selectedTool) {
                                                         FormBuilderToolType.TEXT -> "text_$fieldNum"
                                                         FormBuilderToolType.CHECKBOX -> "check_$fieldNum"
                                                         FormBuilderToolType.DROPDOWN -> "choice_$fieldNum"
-                                                        FormBuilderToolType.RADIO -> "radio_$fieldNum"
+                                                        FormBuilderToolType.RADIO -> "radio_group_$fieldNum"
                                                         FormBuilderToolType.SIGNATURE -> "signature_$fieldNum"
                                                     }
-                                                    fieldNameInput = defaultName
                                                     defaultValueInput = ""
-                                                    dropdownOptionsInput = if (selectedTool == FormBuilderToolType.DROPDOWN) "Option 1, Option 2, Option 3" else ""
-                                                    pendingTapRatio = Pair(tapXRatio, tapYRatio)
+                                                    dropdownOptionsInput = when (selectedTool) {
+                                                        FormBuilderToolType.DROPDOWN -> "Option 1, Option 2, Option 3"
+                                                        FormBuilderToolType.RADIO -> "Option 1"
+                                                        else -> ""
+                                                    }
+                                                    radioSelectedInput = false
+                                                    fieldInputInvalid = false
+                                                    pendingTapRatio = Pair(offset.x / canvasSize.width, offset.y / canvasSize.height)
                                                 }
                                             }
-                                        }
+                                        )
                                     }
                             ) {
                                 // Draw PDF Bitmap
@@ -507,34 +547,35 @@ fun FormBuilderScreen(
                                     )
 
                                     // Draw Overlays for Fields on this page
-                                    val pageFields = placedFields.filter { it.pageIndex == currentPageIndex }
-                                    for (field in pageFields) {
+                                    for ((fieldIndex, field) in placedFields.withIndex()) {
+                                        if (field.pageIndex != currentPageIndex) continue
                                         val fx = field.xRatio * size.width
                                         val fy = field.yRatio * size.height
                                         val fw = field.widthRatio * size.width
                                         val fh = field.heightRatio * size.height
+                                        val selected = fieldIndex == selectedFieldIndex
 
                                         // Background Tint
                                         drawRect(
-                                            color = Color(0xFF1976D2).copy(alpha = 0.25f),
+                                            color = Color(if (selected) 0xFF7B1FA2 else 0xFF1976D2).copy(alpha = if (selected) 0.32f else 0.25f),
                                             topLeft = Offset(fx, fy),
                                             size = Size(fw, fh)
                                         )
 
                                         // Outline
                                         drawRect(
-                                            color = Color(0xFF1976D2),
+                                            color = Color(if (selected) 0xFF7B1FA2 else 0xFF1976D2),
                                             topLeft = Offset(fx, fy),
                                             size = Size(fw, fh),
-                                            style = Stroke(width = 2.dp.toPx())
+                                            style = Stroke(width = if (selected) 3.dp.toPx() else 2.dp.toPx())
                                         )
                                     }
                                 }
 
                                 // Interactive Badges overlay
                                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                                    val pageFields = placedFields.filter { it.pageIndex == currentPageIndex }
-                                    for (field in pageFields) {
+                                    for ((fieldIndex, field) in placedFields.withIndex()) {
+                                        if (field.pageIndex != currentPageIndex) continue
                                         val fx = maxWidth * field.xRatio
                                         val fy = maxHeight * field.yRatio
                                         val fw = maxWidth * field.widthRatio
@@ -544,10 +585,25 @@ fun FormBuilderScreen(
                                             modifier = Modifier
                                                 .offset(x = fx, y = fy)
                                                 .size(width = fw, height = fh)
+                                                .pointerInput(fieldIndex, currentPageIndex) {
+                                                    detectDragGestures(
+                                                        onDragStart = { selectedFieldIndex = fieldIndex },
+                                                        onDrag = { change, amount ->
+                                                            change.consume()
+                                                            val current = placedFields.getOrNull(fieldIndex) ?: return@detectDragGestures
+                                                            if (current.pageIndex == currentPageIndex && size.width > 0 && size.height > 0) {
+                                                                placedFields[fieldIndex] = InteractiveFieldRules.move(
+                                                                    current, amount.x / size.width, amount.y / size.height
+                                                                )
+                                                            }
+                                                        }
+                                                    )
+                                                }
                                                 .padding(2.dp)
                                                 .clip(RoundedCornerShape(4.dp))
-                                                .background(Color(0xFFE3F2FD).copy(alpha = 0.85f))
-                                                .border(1.dp, Color(0xFF1976D2), RoundedCornerShape(4.dp))
+                                                .background(Color(if (fieldIndex == selectedFieldIndex) 0xFFF3E5F5 else 0xFFE3F2FD).copy(alpha = 0.9f))
+                                                .border(if (fieldIndex == selectedFieldIndex) 2.dp else 1.dp,
+                                                    Color(if (fieldIndex == selectedFieldIndex) 0xFF7B1FA2 else 0xFF1976D2), RoundedCornerShape(4.dp))
                                                 .padding(horizontal = 4.dp, vertical = 2.dp),
                                             contentAlignment = Alignment.CenterStart
                                         ) {
@@ -596,6 +652,33 @@ fun FormBuilderScreen(
                                                     maxLines = 1
                                                 )
                                             }
+                                            if (fieldIndex == selectedFieldIndex) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.BottomEnd)
+                                                        .size(24.dp)
+                                                        .pointerInput(fieldIndex, currentPageIndex) {
+                                                            detectDragGestures { change, amount ->
+                                                                change.consume()
+                                                                val current = placedFields.getOrNull(fieldIndex) ?: return@detectDragGestures
+                                                                if (current.pageIndex == currentPageIndex && canvasSize.width > 0 && canvasSize.height > 0) {
+                                                                    placedFields[fieldIndex] = InteractiveFieldRules.resizeFromBottomRight(
+                                                                        current, amount.x / canvasSize.width, amount.y / canvasSize.height
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                        .background(Color(0xFF7B1FA2), RoundedCornerShape(4.dp)),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        Icons.Rounded.AspectRatio,
+                                                        contentDescription = stringResource(R.string.form_builder_resize_field),
+                                                        tint = Color.White,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -637,28 +720,49 @@ fun FormBuilderScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    OutlinedTextField(
-                        value = defaultValueInput,
-                        onValueChange = { defaultValueInput = it },
-                        label = { Text(stringResource(R.string.form_builder_default_value_label)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    if (selectedTool != FormBuilderToolType.RADIO) {
+                        OutlinedTextField(
+                            value = defaultValueInput,
+                            onValueChange = { defaultValueInput = it },
+                            label = { Text(stringResource(R.string.form_builder_default_value_label)) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
 
-                    if (selectedTool == FormBuilderToolType.DROPDOWN) {
+                    if (selectedTool == FormBuilderToolType.DROPDOWN || selectedTool == FormBuilderToolType.RADIO) {
                         OutlinedTextField(
                             value = dropdownOptionsInput,
                             onValueChange = { dropdownOptionsInput = it },
-                            label = { Text(stringResource(R.string.form_builder_options_label)) },
+                            label = { Text(stringResource(if (selectedTool == FormBuilderToolType.RADIO)
+                                R.string.form_builder_radio_value_label else R.string.form_builder_options_label)) },
+                            singleLine = selectedTool == FormBuilderToolType.RADIO,
                             modifier = Modifier.fillMaxWidth()
                         )
+                    }
+                    if (selectedTool == FormBuilderToolType.RADIO) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(stringResource(R.string.form_builder_radio_selected), modifier = Modifier.weight(1f))
+                            Switch(checked = radioSelectedInput, onCheckedChange = { radioSelectedInput = it })
+                        }
+                    }
+                    if (fieldInputInvalid) {
+                        Text(stringResource(R.string.form_builder_invalid_fields), color = MaterialTheme.colorScheme.error)
                     }
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        val name = fieldNameInput.trim().ifEmpty { "field_${placedFields.size + 1}" }
+                        val type = when (selectedTool) {
+                            FormBuilderToolType.TEXT -> FormFieldType.TEXT
+                            FormBuilderToolType.CHECKBOX -> FormFieldType.CHECKBOX
+                            FormBuilderToolType.DROPDOWN -> FormFieldType.CHOICE
+                            FormBuilderToolType.RADIO -> FormFieldType.RADIO
+                            FormBuilderToolType.SIGNATURE -> FormFieldType.SIGNATURE
+                        }
+                        val baseName = fieldNameInput.trim().ifEmpty { "field_${placedFields.size + 1}" }
+                        val name = if (type == FormFieldType.RADIO) baseName else InteractiveFieldRules.uniqueName(baseName, placedFields)
                         val (xRatio, yRatio) = tap
                         val (wRatio, hRatio) = when (selectedTool) {
                             FormBuilderToolType.TEXT -> Pair(0.35f, 0.045f)
@@ -667,30 +771,31 @@ fun FormBuilderScreen(
                             FormBuilderToolType.RADIO -> Pair(0.06f, 0.038f)
                             FormBuilderToolType.SIGNATURE -> Pair(0.35f, 0.08f)
                         }
-                        val options = if (selectedTool == FormBuilderToolType.DROPDOWN) {
-                            dropdownOptionsInput.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-                        } else emptyList()
-
-                        placedFields.add(
-                            InteractiveFieldSpec(
-                                pageIndex = currentPageIndex,
-                                name = name,
-                                type = when (selectedTool) {
-                                    FormBuilderToolType.TEXT -> FormFieldType.TEXT
-                                    FormBuilderToolType.CHECKBOX -> FormFieldType.CHECKBOX
-                                    FormBuilderToolType.DROPDOWN -> FormFieldType.CHOICE
-                                    FormBuilderToolType.RADIO -> FormFieldType.RADIO
-                                    FormBuilderToolType.SIGNATURE -> FormFieldType.SIGNATURE
-                                },
-                                xRatio = xRatio.coerceIn(0f, 1f - wRatio),
-                                yRatio = yRatio.coerceIn(0f, 1f - hRatio),
-                                widthRatio = wRatio,
-                                heightRatio = hRatio,
-                                defaultValue = defaultValueInput.trim(),
-                                options = options
-                            )
+                        val options = when (type) {
+                            FormFieldType.CHOICE -> dropdownOptionsInput.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                            FormFieldType.RADIO -> listOf(dropdownOptionsInput.trim())
+                            else -> emptyList()
+                        }
+                        val candidate = InteractiveFieldSpec(
+                            pageIndex = currentPageIndex,
+                            name = name,
+                            type = type,
+                            xRatio = xRatio.coerceIn(0f, 1f - wRatio),
+                            yRatio = yRatio.coerceIn(0f, 1f - hRatio),
+                            widthRatio = wRatio,
+                            heightRatio = hRatio,
+                            defaultValue = if (type == FormFieldType.RADIO) {
+                                if (radioSelectedInput) options.single() else ""
+                            } else defaultValueInput.trim(),
+                            options = options
                         )
-                        pendingTapRatio = null
+                        if (runCatching { InteractiveFieldRules.requireValid(placedFields + candidate) }.isSuccess) {
+                            placedFields.add(candidate)
+                            selectedFieldIndex = placedFields.lastIndex
+                            pendingTapRatio = null
+                        } else {
+                            fieldInputInvalid = true
+                        }
                     }
                 ) {
                     Text(stringResource(R.string.form_builder_action_add))
@@ -724,51 +829,111 @@ fun FormBuilderScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    OutlinedTextField(
-                        value = defaultValueInput,
-                        onValueChange = { defaultValueInput = it },
-                        label = { Text(stringResource(R.string.form_builder_default_value_label)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    if (targetField.type != FormFieldType.RADIO) {
+                        OutlinedTextField(
+                            value = defaultValueInput,
+                            onValueChange = { defaultValueInput = it },
+                            label = { Text(stringResource(R.string.form_builder_default_value_label)) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
 
-                    if (targetField.type == FormFieldType.CHOICE) {
+                    if (targetField.type == FormFieldType.CHOICE || targetField.type == FormFieldType.RADIO) {
                         OutlinedTextField(
                             value = dropdownOptionsInput,
                             onValueChange = { dropdownOptionsInput = it },
-                            label = { Text(stringResource(R.string.form_builder_options_label)) },
+                            label = { Text(stringResource(if (targetField.type == FormFieldType.RADIO)
+                                R.string.form_builder_radio_value_label else R.string.form_builder_options_label)) },
+                            singleLine = targetField.type == FormFieldType.RADIO,
                             modifier = Modifier.fillMaxWidth()
                         )
+                    }
+                    if (targetField.type == FormFieldType.RADIO) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(stringResource(R.string.form_builder_radio_selected), modifier = Modifier.weight(1f))
+                            Switch(checked = radioSelectedInput, onCheckedChange = { radioSelectedInput = it })
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(fieldXInput, { fieldXInput = it },
+                            label = { Text(stringResource(R.string.form_builder_x_percent)) }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(fieldYInput, { fieldYInput = it },
+                            label = { Text(stringResource(R.string.form_builder_y_percent)) }, singleLine = true, modifier = Modifier.weight(1f))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(fieldWidthInput, { fieldWidthInput = it },
+                            label = { Text(stringResource(R.string.form_builder_width_percent)) }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(fieldHeightInput, { fieldHeightInput = it },
+                            label = { Text(stringResource(R.string.form_builder_height_percent)) }, singleLine = true, modifier = Modifier.weight(1f))
+                    }
+                    if (fieldInputInvalid) {
+                        Text(stringResource(R.string.form_builder_invalid_fields), color = MaterialTheme.colorScheme.error)
                     }
                 }
             },
             confirmButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(
-                        onClick = {
-                            placedFields.remove(targetField)
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = {
+                            val newName = if (targetField.type == FormFieldType.RADIO) targetField.name
+                            else InteractiveFieldRules.uniqueName(targetField.name, placedFields)
+                            var duplicate = InteractiveFieldRules.duplicate(targetField, newName)
+                            if (targetField.type == FormFieldType.RADIO) {
+                                val value = InteractiveFieldRules.uniqueRadioValue(targetField.options.single(), targetField.name, placedFields)
+                                duplicate = duplicate.copy(options = listOf(value))
+                            }
+                            placedFields.add(duplicate)
+                            selectedFieldIndex = placedFields.lastIndex
                             editingField = null
-                        },
-                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                    ) {
-                        Text(stringResource(R.string.form_builder_delete_field))
+                        }) {
+                            Text(stringResource(R.string.form_builder_duplicate_field))
+                        }
+                        TextButton(
+                            onClick = {
+                                val index = placedFields.indexOf(targetField)
+                                placedFields.remove(targetField)
+                                if (selectedFieldIndex == index) selectedFieldIndex = -1
+                                editingField = null
+                            },
+                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                        ) {
+                            Text(stringResource(R.string.form_builder_delete_field))
+                        }
                     }
                     Button(
                         onClick = {
                             val newName = fieldNameInput.trim().ifEmpty { targetField.name }
-                            val newOptions = if (targetField.type == FormFieldType.CHOICE) {
-                                dropdownOptionsInput.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-                            } else targetField.options
-
-                            val idx = placedFields.indexOf(targetField)
-                            if (idx >= 0) {
-                                placedFields[idx] = targetField.copy(
-                                    name = newName,
-                                    defaultValue = defaultValueInput.trim(),
-                                    options = newOptions
-                                )
+                            val newOptions = when (targetField.type) {
+                                FormFieldType.CHOICE -> dropdownOptionsInput.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                                FormFieldType.RADIO -> listOf(dropdownOptionsInput.trim())
+                                else -> targetField.options
                             }
-                            editingField = null
+                            val geometry = runCatching {
+                                InteractiveFieldRules.withPercentageGeometry(targetField,
+                                    fieldXInput.toFloat(), fieldYInput.toFloat(), fieldWidthInput.toFloat(), fieldHeightInput.toFloat())
+                            }
+                            if (geometry.isFailure) {
+                                fieldInputInvalid = true
+                                return@Button
+                            }
+                            val idx = placedFields.indexOf(targetField)
+                            val candidate = geometry.getOrThrow().copy(
+                                name = newName,
+                                defaultValue = if (targetField.type == FormFieldType.RADIO) {
+                                    if (radioSelectedInput) newOptions.single() else ""
+                                } else defaultValueInput.trim(),
+                                options = newOptions
+                            )
+                            val updated = placedFields.toMutableList()
+                            if (idx >= 0) updated[idx] = candidate
+                            if (idx >= 0 && runCatching { InteractiveFieldRules.requireValid(updated) }.isSuccess) {
+                                placedFields[idx] = candidate
+                                selectedFieldIndex = idx
+                                editingField = null
+                            } else {
+                                fieldInputInvalid = true
+                            }
                         }
                     ) {
                         Text(stringResource(R.string.save))

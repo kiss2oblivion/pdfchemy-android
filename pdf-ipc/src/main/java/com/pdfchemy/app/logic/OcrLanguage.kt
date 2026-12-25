@@ -6,6 +6,7 @@ enum class OcrLanguage(val model: String, val languageTag: String) {
     FRENCH("fra", "fr"),
     GERMAN("deu", "de"),
     ROMANIAN("ron", "ro"),
+    RUSSIAN("rus", "ru"),
     SPANISH("spa", "es");
 
     companion object {

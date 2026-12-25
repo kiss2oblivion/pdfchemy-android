@@ -77,6 +77,7 @@ object PdfTableExtractorWorker {
         return finalCell
     }
 
+    /** Same positioned-word and column-gap analysis used by CSV extraction. */
     private fun extractFromDocument(doc: PDDocument, pageIndex: Int? = null, safeMode: Boolean = true): Pair<String, Int> {
         val totalPages = doc.numberOfPages
         if (pageIndex != null) {

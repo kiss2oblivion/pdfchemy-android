@@ -64,7 +64,7 @@ class HostResponseContractSecurityTest {
         assertEquals(2, (cleanContract as SanitizerCleanContract).threatsRemoved)
         assertTrue(cleanContract.metadataRemoved)
 
-        val repairJson = """{"success":true,"recoveredPages":12}"""
+        val repairJson = """{"success":true,"sourcePages":10,"recoveredPages":12,"headerRestored":false,"eofRestored":true,"rebuildVerified":true}"""
         val repairContract = WorkerResponseValidator.validate("REPAIR_APPLY", repairJson)
         assertTrue(repairContract is RepairApplyContract)
         assertTrue((repairContract as RepairApplyContract).success)

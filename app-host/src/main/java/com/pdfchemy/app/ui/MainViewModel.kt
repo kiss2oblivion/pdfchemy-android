@@ -3,6 +3,7 @@ package com.pdfchemy.app.ui
 import android.content.Context
 import android.net.Uri
 import androidx.core.content.edit
+import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.AndroidViewModel
 import android.app.Application
 import androidx.lifecycle.viewModelScope
@@ -48,6 +49,14 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
+
+    internal val scanDraftPages = mutableStateOf<List<Bitmap>>(emptyList())
+
+    internal fun clearScanDraft() {
+        val pages = scanDraftPages.value
+        scanDraftPages.value = emptyList()
+        pages.forEach { if (!it.isRecycled) it.recycle() }
+    }
 
 
     class TrackedOutput(
@@ -421,6 +430,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     internal var onClearedWriterJoinTimeoutMs: Long = 3000L
 
     override fun onCleared() {
+        clearScanDraft()
         super.onCleared()
         exitReader()
         batchInputOwner.close()
@@ -2097,6 +2107,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         context: Context,
         sourceUri: Uri,
         destUri: Uri,
+        options: com.pdfchemy.app.jail.OcrOptions = com.pdfchemy.app.jail.OcrOptions(),
         onProgress: (current: Int, total: Int) -> Unit = { _, _ -> },
         onComplete: (Boolean) -> Unit
     ) {
@@ -2110,6 +2121,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     context = context,
                     sourceUri = sourceUri,
                     destUri = destUri,
+                    options = options,
                     onProgress = { current, total ->
                         viewModelScope.launch(Dispatchers.Main) {
                             if (ocrProgressRequests.isCurrent(progressTicket)) {

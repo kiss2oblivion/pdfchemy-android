@@ -47,6 +47,12 @@ class NativeOcrArtifactCompatibilityTest {
         assertDimensions(png)
     }
 
+    @Test fun truncatedJpegIsRejectedAndTheDecoderRemainsUsable() {
+        val jpeg = encodedImage(Bitmap.CompressFormat.JPEG)
+        assertEquals(0L, decodeNative(jpeg.copyOf(24)))
+        assertDimensions(jpeg)
+    }
+
     private fun encodedImage(format: Bitmap.CompressFormat): ByteArray {
         val bitmap = Bitmap.createBitmap(37, 23, Bitmap.Config.ARGB_8888)
         try {

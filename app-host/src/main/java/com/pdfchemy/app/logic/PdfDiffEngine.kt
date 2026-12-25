@@ -7,6 +7,8 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.core.graphics.createBitmap
 
+enum class VisualDiffStatus { IDENTICAL, DIFFERENT, UNKNOWN }
+
 data class PageDiffResult(
     val pageIndex: Int,
     val diffPercent: Float,
@@ -16,8 +18,15 @@ data class PageDiffResult(
     val doc1PageIndex: Int? = pageIndex,
     val doc2PageIndex: Int? = pageIndex,
     val alignmentLabel: String = "",
-    val textShownAsBlock: Boolean = false
-)
+    val textShownAsBlock: Boolean = false,
+    val visualDiffStatus: VisualDiffStatus = if (diffPercent == 0f) VisualDiffStatus.IDENTICAL else VisualDiffStatus.DIFFERENT
+) {
+    fun isIdentical(): Boolean = visualDiffStatus == VisualDiffStatus.IDENTICAL && !isModified()
+
+    fun isModified(): Boolean = visualDiffStatus == VisualDiffStatus.DIFFERENT ||
+        textAddedLines.isNotEmpty() || textRemovedLines.isNotEmpty() ||
+        doc1PageIndex == null || doc2PageIndex == null
+}
 
 data class DocumentDiffSummary(
     val totalPagesDoc1: Int,
@@ -28,6 +37,8 @@ data class DocumentDiffSummary(
     val rangeDoc1: IntRange = 0 until totalPagesDoc1,
     val rangeDoc2: IntRange = 0 until totalPagesDoc2
 ) {
+    val inconclusivePages: Int get() = pageDiffs.size - identicalPages - modifiedPages
+
     fun recyclePreviews() { pageDiffs.forEach { it.diffBitmap?.recycle() } }
 }
 
@@ -37,6 +48,12 @@ object PdfDiffEngine {
         val doc1PageIndex: Int?,
         val doc2PageIndex: Int?,
         val similarity: Float
+    )
+
+    internal data class VisualDiffResult(
+        val diffPercent: Float,
+        val bitmap: Bitmap?,
+        val status: VisualDiffStatus
     )
 
     const val MAX_PAGES_PER_DOCUMENT = 32
@@ -94,6 +111,15 @@ object PdfDiffEngine {
             val alignments = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                 alignPagesChecked(texts1, texts2) { comparisonContext.ensureActive() }
             }
+            suspend fun renderPage(uri: Uri, page: Int): Bitmap? =
+                try {
+                    PdfEditor.renderPageBitmap(context, uri, page, 720)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+
             var previewBytes = 0L
             for ((idx, pair) in alignments.withIndex()) {
                 comparisonContext.ensureActive()
@@ -102,21 +128,25 @@ object PdfDiffEngine {
                 var bmp1: Bitmap? = null
                 var bmp2: Bitmap? = null
                 try {
-                    bmp1 = p1?.let { checkNotNull(PdfEditor.renderPageBitmap(context, first.uri, it, 720)) }
-                    bmp2 = p2?.let { checkNotNull(PdfEditor.renderPageBitmap(context, second.uri, it, 720)) }
+                    bmp1 = p1?.let { renderPage(first.uri, it) }
+                    bmp2 = p2?.let { renderPage(second.uri, it) }
 
                     val lines1 = if (p1 != null) texts1.getOrNull(p1 - selected1.first)?.lines()?.map(String::trim)?.filter(String::isNotBlank).orEmpty() else emptyList()
                     val lines2 = if (p2 != null) texts2.getOrNull(p2 - selected2.first)?.lines()?.map(String::trim)?.filter(String::isNotBlank).orEmpty() else emptyList()
 
                     val textDiff = computeLineDiff(lines1, lines2) { comparisonContext.ensureActive() }
-                    val visual = if (bmp1 != null && bmp2 != null) {
-                        generateVisualDiff(bmp1, bmp2) { comparisonContext.ensureActive() }
-                    } else if (bmp1 == null && bmp2 != null) {
-                        100f to generateSinglePageTinted(bmp2, Color.argb(160, 46, 125, 50))
-                    } else if (bmp1 != null && bmp2 == null) {
-                        100f to generateSinglePageTinted(bmp1, Color.argb(160, 198, 40, 40))
-                    } else {
-                        100f to null
+                    val visual = when {
+                        bmp1 != null && bmp2 != null ->
+                            generateVisualDiff(bmp1, bmp2) { comparisonContext.ensureActive() }
+                        p1 == null || p2 == null -> {
+                            val preview = if (p1 == null) {
+                                bmp2?.let { generateSinglePageTinted(it, Color.argb(160, 46, 125, 50)) }
+                            } else {
+                                bmp1?.let { generateSinglePageTinted(it, Color.argb(160, 198, 40, 40)) }
+                            }
+                            VisualDiffResult(100f, preview, VisualDiffStatus.DIFFERENT)
+                        }
+                        else -> VisualDiffResult(0f, null, VisualDiffStatus.UNKNOWN)
                     }
 
                     val label = when {
@@ -126,7 +156,7 @@ object PdfDiffEngine {
                         else -> "Page ${idx + 1}"
                     }
 
-                    val preview = visual.second?.let { bitmap ->
+                    val preview = visual.bitmap?.let { bitmap ->
                         val bytes = bitmap.allocationByteCount.toLong()
                         if (bytes > PREVIEW_BUDGET_BYTES - previewBytes) {
                             bitmap.recycle()
@@ -139,7 +169,8 @@ object PdfDiffEngine {
                     diffs.add(
                         PageDiffResult(
                             pageIndex = idx,
-                            diffPercent = visual.first,
+                            diffPercent = visual.diffPercent,
+                            visualDiffStatus = visual.status,
                             diffBitmap = preview,
                             textAddedLines = textDiff.added,
                             textRemovedLines = textDiff.removed,
@@ -155,15 +186,10 @@ object PdfDiffEngine {
                 }
             }
 
-            val identical = diffs.count {
-                it.diffPercent < 0.05f &&
-                    it.textAddedLines.isEmpty() &&
-                    it.textRemovedLines.isEmpty() &&
-                    it.doc1PageIndex != null &&
-                    it.doc2PageIndex != null
-            }
+            val identical = diffs.count(PageDiffResult::isIdentical)
+            val modified = diffs.count(PageDiffResult::isModified)
             completed = true
-            return DocumentDiffSummary(count1, count2, identical, diffs.size - identical, diffs, selected1, selected2)
+            return DocumentDiffSummary(count1, count2, identical, modified, diffs, selected1, selected2)
         } finally {
             if (!completed) diffs.forEach { it.diffBitmap?.recycle() }
             snapshots.zip(listOf(uri1, uri2)).filter { (snapshot, original) -> snapshot.uri != original }.forEach { stager.release(it.first) }
@@ -184,11 +210,16 @@ object PdfDiffEngine {
         output.appendLine("Original ${name(originalName)} (${pages(summary.rangeDoc1, summary.totalPagesDoc1)})")
         output.appendLine("Revised ${name(revisedName)} (${pages(summary.rangeDoc2, summary.totalPagesDoc2)})")
         output.appendLine("${summary.modifiedPages} changed, ${summary.identicalPages} identical")
+        if (summary.inconclusivePages > 0) output.appendLine("${summary.inconclusivePages} inconclusive")
         for (page in summary.pageDiffs) {
             checkCancellation()
             output.appendLine()
             output.appendLine(page.alignmentLabel)
-            output.appendLine("Visual difference ${String.format(java.util.Locale.ROOT, "%.2f%%", page.diffPercent)}")
+            when {
+                page.visualDiffStatus == VisualDiffStatus.UNKNOWN -> output.appendLine("Visual comparison unavailable")
+                page.diffPercent > 0f && page.diffPercent < 0.01f -> output.appendLine("Visual difference <0.01%")
+                else -> output.appendLine("Visual difference ${String.format(java.util.Locale.ROOT, "%.2f%%", page.diffPercent)}")
+            }
             if (page.textShownAsBlock) output.appendLine("Large text difference shown as changed blocks")
             for (line in page.textAddedLines) {
                 checkCancellation()
@@ -314,16 +345,18 @@ object PdfDiffEngine {
             null
         }
     }
-    private fun generateVisualDiff(
+    internal fun generateVisualDiff(
         bmp1: Bitmap,
         bmp2: Bitmap,
-        checkCancellation: () -> Unit
-    ): Pair<Float, Bitmap> {
-        val width = maxOf(bmp1.width, bmp2.width)
-        val height = maxOf(bmp1.height, bmp2.height)
-        com.pdfchemy.app.security.SecurityLimits.requirePixels(width, height)
-        val diff = createBitmap(width, height)
+        checkCancellation: () -> Unit = {}
+    ): VisualDiffResult {
+        var preview: Bitmap? = null
         try {
+            val width = maxOf(bmp1.width, bmp2.width)
+            val height = maxOf(bmp1.height, bmp2.height)
+            com.pdfchemy.app.security.SecurityLimits.requirePixels(width, height)
+            val diff = createBitmap(width, height)
+            preview = diff
             val first = IntArray(bmp1.width)
             val second = IntArray(bmp2.width)
             val row = IntArray(width)
@@ -337,10 +370,7 @@ object PdfDiffEngine {
                     val inSecond = y < bmp2.height && x < bmp2.width
                     val c1 = if (inFirst) first[x] else Color.WHITE
                     val c2 = if (inSecond) second[x] else Color.WHITE
-                    val changed = inFirst != inSecond ||
-                        kotlin.math.abs(Color.red(c1) - Color.red(c2)) > 30 ||
-                        kotlin.math.abs(Color.green(c1) - Color.green(c2)) > 30 ||
-                        kotlin.math.abs(Color.blue(c1) - Color.blue(c2)) > 30
+                    val changed = inFirst != inSecond || c1 != c2
                     row[x] = if (changed) {
                         changedPixels++
                         Color.argb(230, 235, 30, 100)
@@ -351,10 +381,16 @@ object PdfDiffEngine {
                 }
                 diff.setPixels(row, 0, width, 0, y, width, 1)
             }
-            return changedPixels * 100f / (width.toLong() * height) to diff
-        } catch (error: Throwable) {
-            diff.recycle()
-            throw error
+            val percent = changedPixels * 100f / (width.toLong() * height)
+            val status = if (changedPixels == 0) VisualDiffStatus.IDENTICAL else VisualDiffStatus.DIFFERENT
+            preview = null
+            return VisualDiffResult(percent, diff, status)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return VisualDiffResult(0f, null, VisualDiffStatus.UNKNOWN)
+        } finally {
+            preview?.recycle()
         }
     }
 
