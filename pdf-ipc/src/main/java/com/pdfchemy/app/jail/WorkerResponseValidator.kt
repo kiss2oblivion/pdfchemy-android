@@ -328,7 +328,9 @@ object WorkerResponseValidator {
         val status = obj.requireString("verificationStatus", maxLength = 32)
         require(status == "NOT_VERIFIED") { "Invalid linearization verification status" }
         val pageCount = obj.requireInt("pageCount", min = 1, max = SecurityLimits.MAX_PAGE_COUNT)
-        return LinearizeCheckContract(isLinearized = false, pageCount = pageCount, verificationStatus = status)
+        val header = if (obj.has("headerStatus")) obj.requireString("headerStatus", maxLength = 32) else "NO_HEADER"
+        require(header in setOf("NO_HEADER", "HEADER_PRESENT", "INCONSISTENT_HEADER")) { "Invalid linearization header status" }
+        return LinearizeCheckContract(false, pageCount, status, header)
     }
 
     private fun parseArchiveInspect(root: Any?): ArchiveInspectContract {
@@ -723,7 +725,16 @@ object WorkerResponseValidator {
                 matchedText = o.requireString("matchedText", maxLength = 256),
                 snippet = o.requireString("snippet", maxLength = 512),
                 bounds = android.graphics.RectF(left, top, right, bottom),
-                fontSize = o.requireDouble("fontSize", min = 0.0).toFloat()
+                fontSize = o.requireDouble("fontSize", min = 0.0).toFloat(),
+                displayBounds = if (o.isNull("displayBounds")) null else {
+                    val display = o.requireObject("displayBounds")
+                    val x1 = display.requireDouble("left", min = 0.0, max = 1.0).toFloat()
+                    val y1 = display.requireDouble("top", min = 0.0, max = 1.0).toFloat()
+                    val x2 = display.requireDouble("right", min = 0.0, max = 1.0).toFloat()
+                    val y2 = display.requireDouble("bottom", min = 0.0, max = 1.0).toFloat()
+                    require(x1 < x2 && y1 < y2) { "Invalid match display bounds" }
+                    android.graphics.RectF(x1, y1, x2, y2)
+                }
             ))
         }
         return FindOccurrencesContract(summary = FindReplaceSummary(
@@ -895,14 +906,15 @@ object WorkerResponseValidator {
             sections.add(ReflowSectionContract(pageNumber = pageNum, title = title, paragraphs = pars))
         }
 
-        val bookmarksArr = obj.requireArray("bookmarks", maxItems = 1000)
+        val bookmarksArr = obj.requireArray("bookmarks", maxItems = SecurityLimits.MAX_OUTLINE_BOOKMARKS)
         var totalBookmarks = 0
         fun parseBookmarks(arr: JSONArray, currentDepth: Int): List<OutlineBookmarkContract> {
-            require(currentDepth <= 8) { "Bookmark tree depth exceeds 8" }
+            if (arr.length() == 0) return emptyList()
+            require(currentDepth <= SecurityLimits.MAX_OUTLINE_CHILD_DEPTH) { "Bookmark tree exceeds the outline depth limit" }
             val list = mutableListOf<OutlineBookmarkContract>()
             for (i in 0 until arr.length()) {
                 totalBookmarks++
-                require(totalBookmarks <= 1000) { "Total bookmarks exceed 1000" }
+                require(totalBookmarks <= SecurityLimits.MAX_OUTLINE_BOOKMARKS) { "Too many outline bookmarks" }
                 val b = arr.getJSONObject(i)
                 val title = b.requireString("title", maxLength = 256)
                 val page = b.requireInt("pageNumber", min = 0, max = SecurityLimits.MAX_PAGE_COUNT)
@@ -918,11 +930,28 @@ object WorkerResponseValidator {
         val isScannedOnly = obj.requireBoolean("isScannedOnly")
         val totalPages = obj.requireInt("totalPages", min = 0, max = SecurityLimits.MAX_PAGE_COUNT)
 
+        val labels = if (!obj.has("pageLabels")) emptyMap() else {
+            val data = obj.getJSONObject("pageLabels")
+            require(data.length() <= totalPages) { "Too many page labels" }
+            buildMap {
+                for (key in data.keys()) {
+                    val page = key.toIntOrNull()
+                    require(page != null && page in 0 until totalPages && page.toString() == key) {
+                        "Invalid page label index"
+                    }
+                    val label = data.requireString(key, maxLength = 64)
+                    require(label.isNotBlank() && label.none { it.isISOControl() }) { "Invalid page label" }
+                    put(page, label)
+                }
+            }
+        }
+
         return ReflowDocumentContract(
             sections = sections,
             bookmarks = bookmarks,
             isScannedOnly = isScannedOnly,
-            totalPages = totalPages
+            totalPages = totalPages,
+            pageLabels = labels
         )
     }
 

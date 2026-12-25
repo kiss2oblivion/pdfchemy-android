@@ -40,8 +40,8 @@ class ReaderNavigationCoordinator {
         if (validUri == null) return targetScreen
         return when (targetScreen) {
             is Screen.SplitPdf -> if (targetScreen.initialUri == null) Screen.SplitPdf(validUri) else targetScreen
-            is Screen.PdfEditor -> if (targetScreen.initialPdfUri == null) Screen.PdfEditor(validUri) else targetScreen
-            is Screen.ReflowReader -> if (targetScreen.initialUri == null) Screen.ReflowReader(validUri) else targetScreen
+            is Screen.PdfEditor -> if (targetScreen.initialPdfUri == null) targetScreen.copy(initialPdfUri = validUri) else targetScreen
+            is Screen.ReflowReader -> if (targetScreen.initialUri == null) targetScreen.copy(initialUri = validUri) else targetScreen
             is Screen.UnlockPdf -> if (targetScreen.initialUri == null) Screen.UnlockPdf(validUri) else targetScreen
             is Screen.PdfReader -> if (targetScreen.initialPdfUri == null) Screen.PdfReader(validUri) else targetScreen
             else -> targetScreen
@@ -74,7 +74,7 @@ class ReaderNavigationCoordinator {
             val ext = rawName.substringAfterLast('.', "")
             return when (ext) {
                 "epub" -> Screen.ReflowReader(initialUri = uri)
-                "cbz", "cbr" -> Screen.EbookConverter
+                "cbz", "cbr" -> Screen.EbookConverter(uri)
                 else -> Screen.PdfReader(initialPdfUri = uri)
             }
         }

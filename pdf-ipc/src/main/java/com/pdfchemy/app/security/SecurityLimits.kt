@@ -25,6 +25,9 @@ object SecurityLimits {
     const val MAX_REQUEST_ITEMS = 2000
     const val MAX_REQUEST_DEPTH = 32
     const val MAX_RESPONSE_DEPTH = 8
+    const val MAX_OUTLINE_BOOKMARKS = 1000
+    // Root object, bookmarks array and item object, then two containers per child level.
+    const val MAX_OUTLINE_CHILD_DEPTH = (MAX_RESPONSE_DEPTH - 3) / 2
     const val MAX_REQUEST_NODES = 20_000
     const val MAX_QUERY_LENGTH = 4096
     const val MAX_METADATA_LENGTH = 4096

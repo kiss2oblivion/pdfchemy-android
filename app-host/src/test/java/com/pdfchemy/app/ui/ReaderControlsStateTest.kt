@@ -20,6 +20,19 @@ import java.util.concurrent.atomic.AtomicBoolean
 class ReaderControlsStateTest {
 
     @Test
+    fun editorAndReflowCommandsCarryReaderPage() {
+        val commands = com.pdfchemy.app.logic.ReaderCommandCentreCatalog
+        val editor = commands.resolveScreen(
+            com.pdfchemy.app.logic.ReaderCommandAction.EDIT_ANNOTATE, null, 7
+        ) as com.pdfchemy.app.Screen.PdfEditor
+        val reflow = commands.resolveScreen(
+            com.pdfchemy.app.logic.ReaderCommandAction.REFLOW_READER, null, 7
+        ) as com.pdfchemy.app.Screen.ReflowReader
+        assertEquals(7, editor.initialPageIndex)
+        assertEquals(7, reflow.initialPageIndex)
+    }
+
+    @Test
     fun singleTapTogglesImmersiveReadingModeAndCollapsesTransientOverlays() {
         val initial = ReaderControlsUiState(showControls = true)
         val searching = initial.onToggleSearch()

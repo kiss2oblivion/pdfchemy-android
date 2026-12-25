@@ -23,6 +23,32 @@ import java.io.ByteArrayOutputStream
 @Config(sdk = [28])
 class PdfTextContentEditorTest {
     @Before fun initialize() { PDFBoxResourceLoader.init(ApplicationProvider.getApplicationContext<Context>()) }
+
+    @Test fun searchBoundsFollowTheRenderedCropAndPageRotation() {
+        for (rotation in listOf(0, 90, 180, 270)) {
+            fixture(rotation) { stream ->
+                stream.showText("repeat")
+                stream.newLineAtOffset(80f, -40f)
+                stream.showText("repeat")
+            }.use { document ->
+                val bounds = PdfTextContentEditor(document, "repeat", true).execute()
+                    .occurrences.map { requireNotNull(it.displayBounds) }
+                assertEquals(2, bounds.size)
+                for ((x, y) in listOf(10f / 250f to 140f / 350f, 90f / 250f to 100f / 350f)) {
+                    val (visualX, visualY) = when (rotation) {
+                        90 -> y to x
+                        180 -> (1f - x) to y
+                        270 -> (1f - y) to (1f - x)
+                        else -> x to (1f - y)
+                    }
+                    assertEquals("rotation $rotation at ($visualX, $visualY)", 1, bounds.count {
+                        visualX in (it.left - 0.002f)..(it.right + 0.002f) &&
+                            visualY in (it.top - 0.002f)..(it.bottom + 0.002f)
+                    })
+                }
+            }
+        }
+    }
     private fun fixture(rotation: Int = 0, draw: (PDPageContentStream) -> Unit): PDDocument = PDDocument().apply {
         val page = PDPage(PDRectangle(400f,600f));page.cropBox=PDRectangle(40f,60f,250f,350f);page.rotation=rotation;addPage(page)
         page.annotations.add(PDAnnotationText().apply { rectangle=PDRectangle(60f,80f,25f,25f);contents="KEEP_REVIEW_NOTE" })

@@ -3,6 +3,8 @@ package com.pdfchemy.app.ui
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 
+import com.pdfchemy.app.utils.DocumentStager
+import com.pdfchemy.app.utils.DocumentIdentity
 import android.content.Context
 import android.content.res.Configuration
 import android.net.Uri
@@ -77,6 +79,7 @@ enum class ReaderTheme(val bg: Color, val text: Color, val label: String) {
 fun ReflowReaderScreen(
     initialUri: Uri? = null,
     viewModel: com.pdfchemy.app.ui.MainViewModel,
+    initialPageIndex: Int? = null,
     speechFactory: (Context, TextToSpeech.OnInitListener) -> TextToSpeech = { ctx, listener -> TextToSpeech(ctx, listener) },
     onBack: () -> Unit
 ) {
@@ -89,14 +92,22 @@ fun ReflowReaderScreen(
 
     val continuityUri by viewModel.continuityDocumentUri.collectAsState()
     val effectiveInitialUri = initialUri ?: continuityUri
-    var selectedPdfUri by remember { mutableStateOf<Uri?>(effectiveInitialUri) }
+    var requestedUri by remember(effectiveInitialUri) { mutableStateOf(effectiveInitialUri) }
+    var requestVersion by remember { mutableIntStateOf(0) }
+    var activeSnapshot by remember { mutableStateOf<DocumentStager.StagedLease?>(null) }
+    var activeSource by remember { mutableStateOf<Uri?>(null) }
+    val selectedPdfUri = activeSnapshot?.document?.uri
     var showPageJumpDialog by remember { mutableStateOf(false) }
-    var uriHash by remember { mutableStateOf("default") }
+    val documentId = activeSnapshot?.document?.let { DocumentIdentity.formatV2Id(it.sha256) }
     var reflowSections by remember { mutableStateOf<List<ReflowSection>>(emptyList()) }
     var bookmarks by remember { mutableStateOf<List<OutlineBookmark>>(emptyList()) }
     var isScannedOnly by remember { mutableStateOf(false) }
     val ocr = remember(context) {
-        ReflowOcrCoordinator { uri -> com.pdfchemy.app.logic.PdfTextExtractor.extractUsingOcr(context, uri) }
+        ReflowOcrCoordinator { uri ->
+            val data = PdfOutlineReader.loadReflowDocument(context, uri, ocrMissingText = true)
+            if (data.totalPages > 0) Result.success(data.sections)
+            else Result.failure(IllegalStateException("Reflow extraction failed"))
+        }
     }
     val ocrState by ocr.state.collectAsState()
     val isOcrExtracting = ocrState is ReflowOcrState.Processing
@@ -110,12 +121,21 @@ fun ReflowReaderScreen(
     LaunchedEffect(ocrState) {
         val ready = ocrState as? ReflowOcrState.Ready ?: return@LaunchedEffect
         if (ready.uri == selectedPdfUri) {
-            val paragraphs = ready.text.split(Regex("\n\n+"))
-                .map { it.replace(Regex("\n+"), " ").trim() }.filter { it.isNotBlank() }
-            reflowSections = listOf(ReflowSection(pageNumber = 1, title = context.getString(R.string.reflow_ocr_extracted), paragraphs = paragraphs))
+            val recovered = ready.sections.associateBy { it.pageNumber }
+            reflowSections = reflowSections.map { section ->
+                if (section.paragraphs.isEmpty()) recovered[section.pageNumber] ?: section else section
+            }
             isScannedOnly = false
             ocr.reset()
         }
+    }
+    val canRecognizePages = remember(selectedPdfUri) {
+        selectedPdfUri?.let { !PdfOutlineReader.isEpub(context, it) } == true
+    }
+    fun requestMissingPageOcr() {
+        val source = selectedPdfUri ?: return
+        val missing = reflowSections.filter { it.paragraphs.isEmpty() }.map { it.pageNumber }.toSet()
+        if (canRecognizePages && !isOcrExtracting) ocr.request(scope, source, missing)
     }
 
     val configuration = LocalConfiguration.current
@@ -150,7 +170,7 @@ fun ReflowReaderScreen(
         AlertDialog(
             onDismissRequest = {
                 showVanguardBlockedDialog = false
-                if (initialUri != null) onBack()
+                if (initialUri != null && activeSnapshot == null) onBack()
             },
             icon = {
                 Icon(
@@ -177,7 +197,7 @@ fun ReflowReaderScreen(
                 Button(
                     onClick = {
                         showVanguardBlockedDialog = false
-                        if (initialUri != null) onBack()
+                        if (initialUri != null && activeSnapshot == null) onBack()
                     },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,
@@ -194,7 +214,7 @@ fun ReflowReaderScreen(
         AlertDialog(
             onDismissRequest = {
                 showVanguardDamagedDialog = false
-                if (initialUri != null) onBack()
+                if (initialUri != null && activeSnapshot == null) onBack()
             },
             icon = {
                 Icon(
@@ -221,7 +241,7 @@ fun ReflowReaderScreen(
                 Button(
                     onClick = {
                         showVanguardDamagedDialog = false
-                        if (initialUri != null) onBack()
+                        if (initialUri != null && activeSnapshot == null) onBack()
                     },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,
@@ -238,7 +258,7 @@ fun ReflowReaderScreen(
         AlertDialog(
             onDismissRequest = {
                 showVanguardEncryptedDialog = false
-                if (initialUri != null) onBack()
+                if (initialUri != null && activeSnapshot == null) onBack()
             },
             icon = {
                 Icon(
@@ -264,7 +284,7 @@ fun ReflowReaderScreen(
                 Button(
                     onClick = {
                         showVanguardEncryptedDialog = false
-                        if (initialUri != null) onBack()
+                        if (initialUri != null && activeSnapshot == null) onBack()
                     }
                 ) {
                     Text(stringResource(R.string.ok))
@@ -278,95 +298,57 @@ fun ReflowReaderScreen(
         fileName = vanguardScanningFileName
     )
 
-    var activeSessionLease by remember { mutableStateOf<java.io.Closeable?>(null) }
-    var currentStagedUri by remember { mutableStateOf<Uri?>(null) }
-    val stagingTransferOwner = remember {
-        com.pdfchemy.app.utils.ResourceTransferOwner<com.pdfchemy.app.utils.DocumentStager.StagedLease> { uncommitted ->
-            uncommitted.discard(initialUri)
-        }
-    }
-
     DisposableEffect(Unit) {
-        onDispose {
-            stagingTransferOwner.close()
-            activeSessionLease?.close()
-            activeSessionLease = null
-            currentStagedUri?.let { uri ->
-                if (viewModel.continuityDocumentUri.value != uri) {
-                    com.pdfchemy.app.utils.DocumentStager.release(uri)
-                }
-            }
-        }
+        onDispose { activeSnapshot?.discard(activeSource) }
     }
 
-    LaunchedEffect(effectiveInitialUri) {
-        guardDocumentLoad(onFailure = {
-            showVanguardBlockedDialog = true
-            isVanguardScanning = false
-            isLoading = false
-        }) {
-            if (effectiveInitialUri != null) {
-                val originalUri = effectiveInitialUri
-                val stagedLease = com.pdfchemy.app.utils.DocumentStager.stageDocumentCancellationSafe(
-                    context = context,
-                    sourceUri = originalUri,
-                    transferOwner = stagingTransferOwner
-                )
-                val staged = stagedLease.document
-                val initialUri = staged.uri
-                val newLease = stagedLease.lease
-                val oldLease = activeSessionLease
-                val oldUri = currentStagedUri
-                activeSessionLease = newLease
-                currentStagedUri = initialUri
-                selectedPdfUri = initialUri
-                oldLease?.close()
-                if (oldUri != null && oldUri != initialUri && viewModel.continuityDocumentUri.value != oldUri) {
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.pdfchemy.app.utils.DocumentStager.release(oldUri) }
-                }
-                val isPdf = initialUri.toString().lowercase().endsWith(".pdf") ||
-                    (com.pdfchemy.app.utils.FileUtils.getFileName(context, initialUri)?.lowercase()?.endsWith(".pdf") == true)
-                if (isPdf && isVanguardEnabled) {
-                    isVanguardScanning = true
-                    vanguardScanningFileName = com.pdfchemy.app.utils.FileUtils.getFileName(context, initialUri)
-                    try {
-                        val threat = com.pdfchemy.app.logic.PdfSanitizerEngine.checkVanguardThreat(context, initialUri)
+    LaunchedEffect(requestedUri, requestVersion) {
+        val source = requestedUri ?: return@LaunchedEffect
+        val version = requestVersion
+        isLoading = true
+        try {
+            guardDocumentLoad(onFailure = {
+                if (version == requestVersion) showVanguardDamagedDialog = true
+            }) {
+                val candidate = DocumentStager.stageDocumentCancellationSafe(context, source)
+                var published = false
+                try {
+                    val uri = candidate.document.uri
+                    if (isVanguardEnabled && !PdfOutlineReader.isEpub(context, uri)) {
+                        isVanguardScanning = true
+                        vanguardScanningFileName = com.pdfchemy.app.utils.FileUtils.getFileName(context, uri)
+                        val threat = com.pdfchemy.app.logic.PdfSanitizerEngine.checkVanguardThreat(context, uri)
+                        if (version != requestVersion) return@guardDocumentLoad
                         when (threat) {
-                            is com.pdfchemy.app.logic.VanguardThreatResult.Clean -> {
-                                isLoading = true
-                                val docData = PdfOutlineReader.loadReflowDocument(context, initialUri)
-                                reflowSections = docData.sections
-                                bookmarks = docData.bookmarks
-                                isScannedOnly = docData.isScannedOnly
-                                uriHash = android.util.Base64.encodeToString(initialUri.toString().toByteArray(), android.util.Base64.NO_WRAP or android.util.Base64.URL_SAFE)
-                                isLoading = false
-                            }
-                            is com.pdfchemy.app.logic.VanguardThreatResult.EncryptedCannotVerify -> {
-                                showVanguardEncryptedDialog = true
-                            }
-                            is com.pdfchemy.app.logic.VanguardThreatResult.ExecutableThreat -> {
-                                showVanguardBlockedDialog = true
-                            }
-                            is com.pdfchemy.app.logic.VanguardThreatResult.ParseFailed -> {
-                                showVanguardDamagedDialog = true
-                            }
+                            is com.pdfchemy.app.logic.VanguardThreatResult.Clean -> Unit
+                            is com.pdfchemy.app.logic.VanguardThreatResult.EncryptedCannotVerify -> showVanguardEncryptedDialog = true
+                            is com.pdfchemy.app.logic.VanguardThreatResult.ExecutableThreat -> showVanguardBlockedDialog = true
+                            is com.pdfchemy.app.logic.VanguardThreatResult.ParseFailed -> showVanguardDamagedDialog = true
                         }
-                    } finally {
+                        if (threat !is com.pdfchemy.app.logic.VanguardThreatResult.Clean) return@guardDocumentLoad
                         isVanguardScanning = false
-                        vanguardScanningFileName = null
                     }
-                } else {
-                    isLoading = true
-                    val docData = PdfOutlineReader.loadReflowDocument(context, initialUri)
-                    reflowSections = docData.sections
-                    bookmarks = docData.bookmarks
-                    isScannedOnly = docData.isScannedOnly
-                    uriHash = android.util.Base64.encodeToString(initialUri.toString().toByteArray(), android.util.Base64.NO_WRAP or android.util.Base64.URL_SAFE)
-                    isLoading = false
+                    val data = PdfOutlineReader.loadReflowDocument(context, uri)
+                    require(data.totalPages > 0)
+                    if (version != requestVersion) return@guardDocumentLoad
+                    val previous = activeSnapshot
+                    val previousSource = activeSource
+                    activeSnapshot = candidate
+                    activeSource = source
+                    reflowSections = data.sections
+                    bookmarks = data.bookmarks
+                    isScannedOnly = data.isScannedOnly
+                    published = true
+                    previous?.discard(if (previous.document.uri == uri) uri else previousSource)
+                } finally {
+                    if (!published) candidate.discard(source)
                 }
             }
+        } finally {
+            isLoading = false
+            isVanguardScanning = false
+            vanguardScanningFileName = null
         }
-
     }
 
     val hasReadableContent = remember(reflowSections) {
@@ -385,27 +367,32 @@ fun ReflowReaderScreen(
     }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val listState = rememberLazyListState()
+    var entryPage by rememberSaveable(effectiveInitialUri, initialPageIndex) { mutableStateOf(initialPageIndex) }
 
-    LaunchedEffect(reflowSections, uriHash) {
-        if (isRememberPositionEnabled && reflowSections.isNotEmpty() && !isScannedOnly && hasReadableContent) {
-            val savedIndex = prefs.getInt("reader_scroll_index_$uriHash", 0)
-            val savedOffset = prefs.getInt("reader_scroll_offset_$uriHash", 0)
-            if (savedIndex < reflowSections.size) {
-                listState.scrollToItem(savedIndex, savedOffset)
-            }
+    LaunchedEffect(listState, documentId, reflowSections.size, hasReadableContent, isRememberPositionEnabled) {
+        if (documentId == null || isScannedOnly || !hasReadableContent) return@LaunchedEffect
+        val indexKey = "reader_scroll_index_$documentId"
+        val offsetKey = "reader_scroll_offset_$documentId"
+        val requestedPage = entryPage
+        val index = if (requestedPage != null) {
+            reflowSections.indexOfFirst { it.pageNumber == requestedPage + 1 }.coerceAtLeast(0)
+        } else if (isRememberPositionEnabled) prefs.getInt(indexKey, 0) else listState.firstVisibleItemIndex
+        val offset = when {
+            requestedPage != null -> 0
+            isRememberPositionEnabled -> prefs.getInt(offsetKey, 0)
+            else -> listState.firstVisibleItemScrollOffset
         }
-    }
-
-    LaunchedEffect(listState, uriHash, reflowSections, isRememberPositionEnabled) {
-        androidx.compose.runtime.snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
-            .collect { (index, offset) ->
-                if (isRememberPositionEnabled && reflowSections.isNotEmpty() && !isScannedOnly && hasReadableContent) {
+        listState.scrollToItem(index.coerceIn(reflowSections.indices), offset.coerceAtLeast(0))
+        entryPage = null
+        if (isRememberPositionEnabled) {
+            androidx.compose.runtime.snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+                .collect { (page, scrollOffset) ->
                     prefs.edit {
-                        putInt("reader_scroll_index_$uriHash", index)
-                        putInt("reader_scroll_offset_$uriHash", offset)
+                        putInt(indexKey, page)
+                        putInt(offsetKey, scrollOffset)
                     }
                 }
-            }
+        }
     }
 
     var isSearchActive by remember { mutableStateOf(false) }
@@ -569,61 +556,10 @@ fun ReflowReaderScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            val isPdf = uri.toString().lowercase().endsWith(".pdf") ||
-                (com.pdfchemy.app.utils.FileUtils.getFileName(context, uri)?.lowercase()?.endsWith(".pdf") == true)
-            scope.launch {
-                guardDocumentLoad(onFailure = {
-                    showVanguardBlockedDialog = true
-                    isVanguardScanning = false
-                    isLoading = false
-                }) {
-                    val uri = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.pdfchemy.app.utils.DocumentStager.stageDocumentCancellable(context, uri).uri }
-                    if (isPdf && isVanguardEnabled) {
-                        isVanguardScanning = true
-                        vanguardScanningFileName = com.pdfchemy.app.utils.FileUtils.getFileName(context, uri)
-                        try {
-                            val threat = com.pdfchemy.app.logic.PdfSanitizerEngine.checkVanguardThreat(context, uri)
-                            when (threat) {
-                                is com.pdfchemy.app.logic.VanguardThreatResult.Clean -> {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    selectedPdfUri = uri
-                                    isLoading = true
-                                    val docData = PdfOutlineReader.loadReflowDocument(context, uri)
-                                    reflowSections = docData.sections
-                                    bookmarks = docData.bookmarks
-                                    isScannedOnly = docData.isScannedOnly
-                                    uriHash = android.util.Base64.encodeToString(uri.toString().toByteArray(), android.util.Base64.NO_WRAP or android.util.Base64.URL_SAFE)
-                                    isLoading = false
-                                }
-                                is com.pdfchemy.app.logic.VanguardThreatResult.EncryptedCannotVerify -> {
-                                    showVanguardEncryptedDialog = true
-                                }
-                                is com.pdfchemy.app.logic.VanguardThreatResult.ExecutableThreat -> {
-                                    showVanguardBlockedDialog = true
-                                }
-                                is com.pdfchemy.app.logic.VanguardThreatResult.ParseFailed -> {
-                                    showVanguardDamagedDialog = true
-                                }
-                            }
-                        } finally {
-                            isVanguardScanning = false
-                            vanguardScanningFileName = null
-                        }
-                    } else {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        selectedPdfUri = uri
-                        isLoading = true
-                        val docData = PdfOutlineReader.loadReflowDocument(context, uri)
-                        reflowSections = docData.sections
-                        bookmarks = docData.bookmarks
-                        isScannedOnly = docData.isScannedOnly
-                        uriHash = android.util.Base64.encodeToString(uri.toString().toByteArray(), android.util.Base64.NO_WRAP or android.util.Base64.URL_SAFE)
-                        isLoading = false
-                    }
-                }
-            }
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            requestedUri = uri
+            requestVersion++
         }
-
     }
 
     var showOverflowMenu by remember { mutableStateOf(false) }
@@ -1284,11 +1220,10 @@ fun ReflowReaderScreen(
                         if (isOcrExtracting) {
                             CircularProgressIndicator()
                             Text(stringResource(R.string.running_ocr), color = selectedTheme.text)
-                        } else {
+                        } else if (canRecognizePages) {
+                            OcrLanguageMenu()
                             Button(
-                                onClick = {
-                                    selectedPdfUri?.let { ocr.request(scope, it) }
-                                },
+                                onClick = ::requestMissingPageOcr,
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 50.dp)
                             ) {
@@ -1395,6 +1330,9 @@ fun ReflowReaderScreen(
                                             )
                                         }
 
+                                        if (canRecognizePages && section.paragraphs.isEmpty()) {
+                                            MissingPageOcrAction(ocrState, selectedTheme.text, ::requestMissingPageOcr)
+                                        }
                                         section.paragraphs.forEachIndexed { paragraphIndex, p ->
                                             val isSpoken = isTtsPlaying && p == allParagraphs.getOrNull(currentSpeakingIndex)
                                             val bgColor = if (isSpoken) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f) else Color.Transparent
@@ -1554,6 +1492,9 @@ fun ReflowReaderScreen(
                                     )
                                 }
 
+                                if (canRecognizePages && section.paragraphs.isEmpty()) {
+                                    MissingPageOcrAction(ocrState, selectedTheme.text, ::requestMissingPageOcr)
+                                }
                                 section.paragraphs.forEachIndexed { paragraphIndex, p ->
                                     val isSpoken = isTtsPlaying && p == allParagraphs.getOrNull(currentSpeakingIndex)
                                     val bgColor = if (isSpoken) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f) else Color.Transparent
@@ -1603,6 +1544,9 @@ fun ReflowReaderScreen(
                                     )
                                 }
 
+                                if (canRecognizePages && section.paragraphs.isEmpty()) {
+                                    MissingPageOcrAction(ocrState, selectedTheme.text, ::requestMissingPageOcr)
+                                }
                                 section.paragraphs.forEachIndexed { paragraphIndex, p ->
                                     val isSpoken = isTtsPlaying && p == allParagraphs.getOrNull(currentSpeakingIndex)
                                     val bgColor = if (isSpoken) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f) else Color.Transparent
@@ -1698,5 +1642,20 @@ internal fun readableParagraph(
             ), index, end)
             start = end
         }
+    }
+}
+
+@Composable
+private fun MissingPageOcrAction(state: ReflowOcrState, textColor: Color, onRun: () -> Unit) {
+    val status = when (state) {
+        is ReflowOcrState.Processing -> R.string.running_ocr
+        is ReflowOcrState.Failed -> R.string.error_ocr_failed
+        is ReflowOcrState.Empty -> R.string.integrity_ocr_no_text
+        else -> null
+    }
+    if (status != null) Text(stringResource(status), color = textColor)
+    if (state !is ReflowOcrState.Processing) {
+        OcrLanguageMenu()
+        TextButton(onClick = onRun) { Text(stringResource(R.string.run_on_device_ocr)) }
     }
 }

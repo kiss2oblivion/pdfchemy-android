@@ -7,6 +7,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -200,12 +201,23 @@ class ReaderDocumentLifecycleTest {
                 if (visible.value) MainApp(viewModel = model, incomingPdfUriState = incoming, isScreenshotRun = true)
             } }
             val indicator = app.getString(R.string.reader_page_indicator, 3, 4)
-            compose.waitUntil(30_000) { compose.onAllNodesWithText(indicator).fetchSemanticsNodes().size == 1 }
-            compose.onNodeWithText(indicator).assertIsDisplayed()
+            compose.waitUntil(30_000) { compose.onAllNodesWithContentDescription(indicator).fetchSemanticsNodes().size == 1 }
+            compose.onNodeWithContentDescription(indicator).assertIsDisplayed()
             compose.waitUntil(30_000) {
                 runCatching { compose.onNodeWithContentDescription("Page 3").assertIsDisplayed() }.isSuccess
             }
             compose.onNodeWithContentDescription("Page 3").assertIsDisplayed()
+            compose.runOnIdle {
+                assertEquals(MainViewModel.ReaderPosition(2, 73), model.readerPositions[staged.uri.toString()])
+            }
+            compose.onNodeWithContentDescription(indicator)
+                .performSemanticsAction(SemanticsActions.OnLongClick)
+            compose.onNodeWithText("1").performClick()
+            val returnAction = app.getString(R.string.reader_back_to_page, 3)
+            compose.onNodeWithText(returnAction).assertIsDisplayed().performClick()
+            compose.waitUntil(30_000) {
+                compose.onAllNodesWithContentDescription(indicator).fetchSemanticsNodes().size == 1
+            }
             compose.runOnIdle {
                 assertEquals(MainViewModel.ReaderPosition(2, 73), model.readerPositions[staged.uri.toString()])
             }
@@ -225,13 +237,19 @@ class ReaderDocumentLifecycleTest {
     private fun waitForReader() {
         val app = ApplicationProvider.getApplicationContext<Context>()
         val indicator = app.getString(R.string.reader_page_indicator, 1, 1)
+        val search = app.getString(R.string.reader_action_search)
         compose.waitUntil(30_000) {
-            compose.onAllNodesWithText(indicator).fetchSemanticsNodes().size == 1 ||
+            compose.onAllNodesWithContentDescription(indicator).fetchSemanticsNodes().size == 1 ||
+                compose.onAllNodesWithText(indicator).fetchSemanticsNodes().size == 1 ||
                 compose.onAllNodesWithText("Document unavailable").fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithText("Document unavailable").assertDoesNotExist()
+        val pageBadge = compose.onAllNodesWithContentDescription(indicator)
+        if (pageBadge.fetchSemanticsNodes().isNotEmpty()) {
+            compose.onNodeWithContentDescription(indicator).performClick()
+        }
         compose.onNodeWithText(indicator).assertIsDisplayed()
-        compose.onNodeWithContentDescription(app.getString(R.string.reader_action_search)).assertIsDisplayed()
+        compose.onNodeWithContentDescription(search).assertIsDisplayed()
         // Page count precedes the asynchronous native bitmap/layout handoff.
         compose.waitUntil(30_000) {
             runCatching { compose.onNodeWithContentDescription("Page 1").assertIsDisplayed() }.isSuccess

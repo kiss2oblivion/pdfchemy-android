@@ -52,7 +52,12 @@ tasks.register("dependencyInventory") {
     doLast {
         val coordinates = sortedSetOf<String>()
         listOf(":app-host", ":pdf-ipc", ":pdf-jail", ":pdf-renderer").forEach { path ->
-            project(path).configurations.getByName("releaseRuntimeClasspath").incoming.resolutionResult.allComponents.forEach { component ->
+            val graph = project(path).configurations.getByName("releaseRuntimeClasspath").incoming.resolutionResult
+            val unresolved = graph.allDependencies.filterIsInstance<org.gradle.api.artifacts.result.UnresolvedDependencyResult>()
+            check(unresolved.isEmpty()) {
+                "Incomplete releaseRuntimeClasspath for $path: " + unresolved.joinToString { it.attempted.displayName }
+            }
+            graph.allComponents.forEach { component ->
                 val id = component.id as? org.gradle.api.artifacts.component.ModuleComponentIdentifier
                 if (id != null) coordinates.add("${id.group}:${id.module}:${id.version}")
             }

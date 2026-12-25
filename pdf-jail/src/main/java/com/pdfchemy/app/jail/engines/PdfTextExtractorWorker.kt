@@ -1,14 +1,11 @@
 package com.pdfchemy.app.jail.engines
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
-import androidx.core.graphics.createBitmap
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import com.pdfchemy.app.security.*
-import kotlinx.coroutines.runBlocking
+import com.pdfchemy.app.logic.OcrLanguage
 
 object PdfTextExtractorWorker {
     private class LimitedWriter : java.io.Writer() {
@@ -21,8 +18,15 @@ object PdfTextExtractorWorker {
         override fun close() {}
     }
     fun extractAllPagesText(document: PDDocument): List<String> {
-        require(document.numberOfPages <= SecurityLimits.MAX_OUTPUT_FILES) { "Page count quota exceeded" }
-        val pages = mutableListOf<String>()
+        if (document.numberOfPages == 0) return emptyList()
+        return extractPagesText(document, 1, document.numberOfPages)
+    }
+
+    fun extractPagesText(document: PDDocument, firstPage: Int, lastPage: Int): List<String> {
+        require(firstPage in 1..lastPage && lastPage <= document.numberOfPages) { "Invalid text extraction page range" }
+        val count = lastPage - firstPage + 1
+        require(count <= SecurityLimits.MAX_OUTPUT_FILES) { "Page count quota exceeded" }
+        val pages = MutableList(count) { "" }
         var totalBytes = 0
         val writer = LimitedWriter()
         val stripper = object : PDFTextStripper() {
@@ -31,43 +35,55 @@ object PdfTextExtractorWorker {
                 val text = writer.text.toString()
                 totalBytes += text.toByteArray(Charsets.UTF_8).size
                 require(totalBytes <= SecurityLimits.MAX_TEXT_BYTES) { "Extracted text quota exceeded" }
-                pages.add(text)
+                pages[currentPageNo - firstPage] = text
                 writer.text.setLength(0)
             }
+        }.apply {
+            startPage = firstPage
+            endPage = lastPage
         }
         stripper.writeText(document, writer)
         return pages
     }
-    fun extractText(context: Context, sourceFd: ParcelFileDescriptor, destFd: ParcelFileDescriptor, paramsJson: String): String {
-        val force = org.json.JSONObject(paramsJson).optBoolean("forceOcr", false)
-        val text = if (force) extractUsingOcr(context, sourceFd) else com.pdfchemy.app.jail.capabilityInput(sourceFd.fileDescriptor).use { input ->
-            PDDocument.load(input, com.pdfchemy.app.jail.JailMemory.settings()).use { extractAllPagesText(it).joinToString("\n\n") }
+
+    internal fun readMissingPages(
+        context: Context, fd: ParcelFileDescriptor, document: PDDocument, text: List<String>, language: OcrLanguage
+    ): List<String> {
+        val result = text.toMutableList()
+        var totalBytes = 0
+        PdfOcrEngineWorker.recognizePages(context, fd, document.numberOfPages, language, { index ->
+            text[index].isBlank() && document.getPage(index).hasContents()
+        }) { index, recognized ->
+            if (recognized != null) result[index] = recognized.result.text
+            totalBytes += result[index].toByteArray(Charsets.UTF_8).size
+            require(totalBytes <= SecurityLimits.MAX_TEXT_BYTES) { "Extracted text quota exceeded" }
         }
-        val result = if (!force && text.trim().length < 50) extractUsingOcr(context, sourceFd) else text
+        return result
+    }
+
+    fun extractText(context: Context, sourceFd: ParcelFileDescriptor, destFd: ParcelFileDescriptor, paramsJson: String): String {
+        val params = org.json.JSONObject(paramsJson)
+        val language = OcrLanguage.requireModel(params.optString("language", OcrLanguage.ENGLISH.model))
+        val result = if (params.optBoolean("forceOcr", false)) extractUsingOcr(context, sourceFd, language) else {
+            com.pdfchemy.app.jail.capabilityInput(sourceFd.fileDescriptor).use { input ->
+                PDDocument.load(input, com.pdfchemy.app.jail.JailMemory.settings())
+            }.use { document ->
+                readMissingPages(context, sourceFd, document, extractAllPagesText(document), language).joinToString("\n\n")
+            }
+        }
         SecurityLimits.enforceStringLength(result)
         com.pdfchemy.app.jail.boundedFileOutput(destFd.fileDescriptor).use { BoundedOutputStream(it).write(result.toByteArray(Charsets.UTF_8)) }
         return org.json.JSONObject().put("success", true).put("textLength", result.length).toString()
     }
-    fun extractUsingOcr(context: Context, fd: ParcelFileDescriptor): String = runBlocking {
-        android.system.Os.lseek(fd.fileDescriptor, 0, android.system.OsConstants.SEEK_SET)
-        val ocrBackend = com.pdfchemy.app.jail.ocr.OcrBackendFactory.create(context)
-        val result = StringBuilder()
-        try {
-            PdfRenderer(fd.dup()).use { renderer ->
-                require(renderer.pageCount <= SecurityLimits.MAX_OUTPUT_FILES)
-                for (index in 0 until renderer.pageCount) renderer.openPage(index).use { page ->
-                    val (w, h) = SecurityLimits.safeRenderSize(page.width.toDouble(), page.height.toDouble())
-                    val bitmap = run { com.pdfchemy.app.security.SecurityLimits.requirePixels(w, h); createBitmap(w, h) }
-                    try {
-                        android.graphics.Canvas(bitmap).drawColor(android.graphics.Color.WHITE)
-                        page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                        val text = ocrBackend.recognize(bitmap).text
-                        require(text.length + result.length <= SecurityLimits.MAX_TEXT_BYTES)
-                        result.append(text).append("\n")
-                    } finally { bitmap.recycle() }
-                }
+
+    private fun extractUsingOcr(context: Context, fd: ParcelFileDescriptor, language: OcrLanguage): String {
+        val count = PdfOcrEngineWorker.openRenderer(fd).use { it.pageCount }
+        return buildString {
+            PdfOcrEngineWorker.recognizePages(context, fd, count, language, { true }) { _, recognized ->
+                val text = checkNotNull(recognized).result.text
+                require(text.length + length < SecurityLimits.MAX_TEXT_BYTES) { "OCR text quota exceeded" }
+                appendLine(text)
             }
-            result.toString().also { SecurityLimits.enforceStringLength(it) }
-        } finally { ocrBackend.close() }
+        }
     }
 }

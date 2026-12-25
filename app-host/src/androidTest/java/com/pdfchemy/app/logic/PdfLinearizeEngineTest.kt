@@ -33,6 +33,7 @@ class PdfLinearizeEngineTest {
         assertEquals(2, report.pageCount)
         assertFalse(report.isLinearized)
         assertEquals("NOT_VERIFIED", report.verificationStatus)
+        assertEquals("NO_HEADER", report.headerStatus)
     }
     @Test fun testOptimizeFastWebViewFailsExplicitlyWhenLinearizationUnsupported() = runBlocking {
         val result = PdfLinearizeEngine.optimizeFastWebView(context, Uri.fromFile(input), Uri.fromFile(output))
@@ -47,6 +48,7 @@ class PdfLinearizeEngineTest {
         val report = PdfLinearizeEngine.checkLinearized(context, Uri.fromFile(input)).getOrThrow()
         assertFalse(report.isLinearized)
         assertEquals("NOT_VERIFIED", report.verificationStatus)
+        assertEquals("NO_HEADER", report.headerStatus)
     }
     @Test fun missingInputInspectionFails() = runBlocking {
         assertTrue(input.delete())

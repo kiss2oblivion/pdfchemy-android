@@ -43,7 +43,7 @@ enum class EbookMode {
 @Composable
 fun EbookConverterScreen(
     viewModel: MainViewModel,
-    initialUri: Uri? = null,
+    initialComicUri: Uri? = null,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -51,20 +51,11 @@ fun EbookConverterScreen(
     BackHandler { onBack() }
 
     val continuityUri by viewModel.continuityDocumentUri.collectAsState()
-    val effectiveInitialUri = initialUri ?: continuityUri
-    var selectedMode by remember { mutableStateOf(EbookMode.PDF_TO_EPUB) }
-    var selectedSourceUri by remember { mutableStateOf<Uri?>(effectiveInitialUri) }
-    var activeArchiveLease by remember { mutableStateOf<com.pdfchemy.app.utils.DocumentStager.StagedLease?>(null) }
-    DisposableEffect(Unit) {
-        onDispose {
-            activeArchiveLease?.discard()
-            activeArchiveLease = null
-        }
-    }
+    var selectedMode by remember { mutableStateOf(if (initialComicUri != null) EbookMode.CBZ_TO_PDF else EbookMode.PDF_TO_EPUB) }
+    var selectedSourceUri by remember { mutableStateOf(continuityUri.takeIf { initialComicUri == null }) }
+    var archiveRequest by remember { mutableStateOf(initialComicUri) }
     var bookTitle by remember {
-        mutableStateOf(
-            effectiveInitialUri?.let { FileUtils.getFileName(context, it)?.substringBeforeLast(".") } ?: ""
-        )
+        mutableStateOf(selectedSourceUri?.let { FileUtils.getFileName(context, it)?.substringBeforeLast(".") }.orEmpty())
     }
     var authorName by remember { mutableStateOf("") }
     var isProcessing by remember { mutableStateOf(false) }
@@ -72,50 +63,60 @@ fun EbookConverterScreen(
     var progressTotal by remember { mutableIntStateOf(0) }
 
     val pdfInputPicker = rememberVanguardPdfPicker { uri ->
-        activeArchiveLease?.discard()
-        activeArchiveLease = null
+        archiveRequest = null
         selectedSourceUri = uri
         val baseName = FileUtils.getFileName(context, uri)?.substringBeforeLast(".") ?: "My Book"
         bookTitle = baseName
     }
 
-    var requestedArchiveMode by remember { mutableStateOf(EbookMode.EPUB_TO_PDF) }
-    val archivePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) coroutineScope.launch {
-            var newLease: com.pdfchemy.app.utils.DocumentStager.StagedLease? = null
-            try {
-                val mode = requestedArchiveMode
-                newLease = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    val name = FileUtils.getFileName(context, uri).orEmpty()
-                    val mime = FileUtils.getMimeType(context, uri, name)
-                    val expected = if (mode == EbookMode.EPUB_TO_PDF) "epub" else "cbz"
-                    require(name.endsWith(".$expected", ignoreCase = true) || mime == if (expected == "epub") "application/epub+zip" else "application/vnd.comicbook+zip") { "Select the matching archive format" }
-                    com.pdfchemy.app.utils.DocumentStager.stageDocumentCancellableWithLease(context, uri)
-                }
-                val stagedUri = newLease.document.uri
-                if (selectedMode == mode) {
-                    val previousLease = activeArchiveLease
-                    activeArchiveLease = newLease
-                    newLease = null
-                    selectedSourceUri = stagedUri
-                    bookTitle = FileUtils.getFileName(context, stagedUri)?.substringBeforeLast(".") ?: "My Book"
-                    previousLease?.discard()
-                } else {
-                    newLease.discard()
-                    newLease = null
-                }
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                newLease?.discard()
-                throw cancelled
-            } catch (_: Exception) {
-                newLease?.discard()
+    LaunchedEffect(archiveRequest, selectedMode) {
+        val source = archiveRequest ?: return@LaunchedEffect
+        if (selectedMode != EbookMode.EPUB_TO_PDF && selectedMode != EbookMode.CBZ_TO_PDF) return@LaunchedEffect
+        val mode = selectedMode
+        guardDocumentLoad(onFailure = {
+            if (archiveRequest == source && selectedMode == mode) {
+                archiveRequest = null
                 viewModel.notifyError(context.getString(R.string.error_open_archive_failed))
             }
+        }) {
+            val snapshot = com.pdfchemy.app.utils.DocumentStager.stageDocumentCancellationSafe(context, source)
+            try {
+                val uri = snapshot.document.uri
+                val name = FileUtils.getFileName(context, uri).orEmpty()
+                val mime = FileUtils.getMimeType(context, uri, name)
+                val matchesFormat = when (mode) {
+                    EbookMode.EPUB_TO_PDF -> name.endsWith(".epub", true) || mime == "application/epub+zip"
+                    else -> initialComicUri == source || name.endsWith(".cbz", true) ||
+                        mime in setOf("application/vnd.comicbook+zip", "application/x-cbz")
+                }
+                require(matchesFormat)
+                if (archiveRequest != source || selectedMode != mode) return@guardDocumentLoad
+                selectedSourceUri = uri
+                bookTitle = name.substringBeforeLast(".").ifBlank { "My Book" }
+                kotlinx.coroutines.awaitCancellation()
+            } finally {
+                snapshot.discard(source)
+            }
+        }
+    }
+
+    var requestedArchiveMode by remember { mutableStateOf(EbookMode.EPUB_TO_PDF) }
+    val archivePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && requestedArchiveMode == selectedMode && uri != archiveRequest) {
+            selectedSourceUri = null
+            archiveRequest = uri
         }
     }
     val filePickerLauncher: (Array<String>) -> Unit = { types ->
         if (selectedMode == EbookMode.PDF_TO_EPUB || selectedMode == EbookMode.PDF_TO_CBZ) pdfInputPicker.launch(types)
         else { requestedArchiveMode = selectedMode; archivePicker.launch(types) }
+    }
+    fun selectMode(mode: EbookMode) {
+        if (mode != selectedMode) {
+            archiveRequest = null
+            selectedSourceUri = null
+            selectedMode = mode
+        }
     }
 
     // Save Output Launcher
@@ -278,14 +279,14 @@ fun EbookConverterScreen(
                 ) {
                     FilterChip(
                         selected = selectedMode == EbookMode.PDF_TO_EPUB,
-                        onClick = { selectedMode = EbookMode.PDF_TO_EPUB; selectedSourceUri = null },
+                        onClick = { selectMode(EbookMode.PDF_TO_EPUB) },
                         label = { Text(stringResource(R.string.tab_pdf_to_epub), maxLines = 1) },
                         leadingIcon = { Icon(Icons.Rounded.AutoStories, contentDescription = null, modifier = Modifier.size(16.dp)) },
                         modifier = Modifier.weight(1f)
                     )
                     FilterChip(
                         selected = selectedMode == EbookMode.EPUB_TO_PDF,
-                        onClick = { selectedMode = EbookMode.EPUB_TO_PDF; selectedSourceUri = null },
+                        onClick = { selectMode(EbookMode.EPUB_TO_PDF) },
                         label = { Text(stringResource(R.string.tab_epub_to_pdf), maxLines = 1) },
                         leadingIcon = { Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp)) },
                         modifier = Modifier.weight(1f)
@@ -297,14 +298,14 @@ fun EbookConverterScreen(
                 ) {
                     FilterChip(
                         selected = selectedMode == EbookMode.PDF_TO_CBZ,
-                        onClick = { selectedMode = EbookMode.PDF_TO_CBZ; selectedSourceUri = null },
+                        onClick = { selectMode(EbookMode.PDF_TO_CBZ) },
                         label = { Text(stringResource(R.string.tab_pdf_to_cbz), maxLines = 1) },
                         leadingIcon = { Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp)) },
                         modifier = Modifier.weight(1f)
                     )
                     FilterChip(
                         selected = selectedMode == EbookMode.CBZ_TO_PDF,
-                        onClick = { selectedMode = EbookMode.CBZ_TO_PDF; selectedSourceUri = null },
+                        onClick = { selectMode(EbookMode.CBZ_TO_PDF) },
                         label = { Text(stringResource(R.string.tab_cbz_to_pdf), maxLines = 1) },
                         leadingIcon = { Icon(Icons.Rounded.FolderZip, contentDescription = null, modifier = Modifier.size(16.dp)) },
                         modifier = Modifier.weight(1f)
@@ -320,7 +321,7 @@ fun EbookConverterScreen(
                         val mimeTypes = when (selectedMode) {
                             EbookMode.PDF_TO_EPUB, EbookMode.PDF_TO_CBZ -> arrayOf("application/pdf")
                             EbookMode.EPUB_TO_PDF -> arrayOf("application/epub+zip", "application/zip", "application/octet-stream")
-                            EbookMode.CBZ_TO_PDF -> arrayOf("application/zip", "application/x-cbz", "application/octet-stream")
+                            EbookMode.CBZ_TO_PDF -> arrayOf("application/vnd.comicbook+zip", "application/zip", "application/x-cbz", "application/octet-stream")
                         }
                         filePickerLauncher(mimeTypes)
                     },

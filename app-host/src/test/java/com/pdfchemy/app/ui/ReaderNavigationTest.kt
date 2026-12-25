@@ -45,7 +45,7 @@ class ReaderNavigationTest {
             ReaderNavigationCoordinator.resolveDocumentEntryScreen(epubUri, "novel.epub")
         )
         assertEquals(
-            Screen.EbookConverter,
+            Screen.EbookConverter(cbzUri),
             ReaderNavigationCoordinator.resolveDocumentEntryScreen(cbzUri, "issue1.cbz")
         )
     }

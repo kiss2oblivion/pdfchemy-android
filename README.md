@@ -130,7 +130,7 @@ PDFchemy Tools stands on the shoulders of the global open-source community. Ever
 * **[Guava](https://github.com/google/guava) & [Gson](https://github.com/google/gson)** (Apache 2.0) by Google and contributors — Worker utilities and bounded operation-contract serialization on Android.
 * **[ArchUnit](https://www.archunit.org/)** (Apache 2.0) by TNG and contributors — Tests that enforce host parser isolation in compiled bytecode.
 * **[Coil](https://coil-kt.github.io/coil/)** (Apache 2.0) by Colin White — Credited for its former Android preview loader; current document previews decode in isolated workers.
-* **[Tesseract OCR Models](https://github.com/tesseract-ocr/tessdata)** (Apache 2.0) — Bundled neural OCR English trained model (`eng.traineddata`).
+* **[Tesseract OCR Models](https://github.com/tesseract-ocr/tessdata_fast/tree/4.1.0)** (Apache 2.0) — Android bundles English, French, German, Romanian, and Spanish for offline OCR.
 * **[Google Material Design Icons](https://fonts.google.com/icons)** (Apache 2.0) — System UI iconography across desktop and mobile suites.
 
 *For the complete bill of materials, versions, test frameworks, and license details, see [THIRD_PARTY_CREDITS.md](THIRD_PARTY_CREDITS.md).*

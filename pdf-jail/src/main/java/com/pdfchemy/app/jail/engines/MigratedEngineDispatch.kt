@@ -61,7 +61,11 @@ object MigratedEngineDispatch {
                 try { PdfImageReplacerEngine.replaceEmbeddedImage(context, src, dst, p.getInt("pageIndex"), p.getString("resourceName"), bitmap, p.getBoolean("isLossless")).getOrThrow() } finally { bitmap.recycle() }
             }
             "TEXT_PAGES" -> FileInputStream(source!!.fileDescriptor).use { input ->
-                com.tom_roush.pdfbox.pdmodel.PDDocument.load(input, com.pdfchemy.app.jail.JailMemory.settings()).use(PdfTextExtractorWorker::extractAllPagesText)
+                com.tom_roush.pdfbox.pdmodel.PDDocument.load(input, com.pdfchemy.app.jail.JailMemory.settings()).use { pdf ->
+                    if (p.has("firstPage") && p.has("lastPage")) {
+                        PdfTextExtractorWorker.extractPagesText(pdf, p.getInt("firstPage"), p.getInt("lastPage"))
+                    } else PdfTextExtractorWorker.extractAllPagesText(pdf)
+                }
             }
             else -> throw IllegalArgumentException("Unknown engine: $engine")
         }

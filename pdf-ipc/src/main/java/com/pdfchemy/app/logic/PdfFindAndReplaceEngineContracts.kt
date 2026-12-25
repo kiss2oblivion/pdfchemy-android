@@ -8,8 +8,9 @@ data class TextMatchOccurrence(
     val pageIndex: Int,
     val matchedText: String,
     val snippet: String,
-    val bounds: RectF, // In PDF page coordinate space (origin at bottom-left)
-    val fontSize: Float
+    val bounds: RectF, // Legacy text-direction-adjusted bounds in PDF points
+    val fontSize: Float,
+    val displayBounds: RectF? = null // Normalized rendered crop, with a top-left origin
 )
 
 data class FindReplaceSummary(

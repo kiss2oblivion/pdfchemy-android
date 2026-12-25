@@ -236,6 +236,7 @@ fun OcrPdfScreen(viewModel: MainViewModel, onBack: () -> Unit) {
 
                     Spacer(modifier = Modifier.height(8.dp))
 
+                    OcrLanguageMenu()
                     Button(
                         onClick = {
                             saveDocLauncher.launch(com.pdfchemy.app.logic.FileUtil.generateSuggestedName(context, selectedPdfUri, "searchable"))

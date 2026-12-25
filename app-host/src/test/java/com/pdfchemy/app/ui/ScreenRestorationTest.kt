@@ -26,7 +26,7 @@ class ScreenRestorationTest {
     @Test fun readerEditorAndUnlockKeepTheDocumentUriAcrossRestoration() {
         val uri = Uri.parse("content://provider/document/example.pdf")
         val scope = SaverScope { true }
-        for (screen in listOf(Screen.PdfReader(uri), Screen.PdfEditor(uri), Screen.ReflowReader(uri), Screen.UnlockPdf(uri), Screen.SplitPdf(uri))) {
+        for (screen in listOf(Screen.PdfReader(uri), Screen.PdfEditor(uri), Screen.ReflowReader(uri), Screen.UnlockPdf(uri), Screen.SplitPdf(uri), Screen.EbookConverter(uri))) {
             val saved = with(ScreenSaver) { scope.save(screen) }!!
             assertEquals(screen, ScreenSaver.restore(saved))
         }
@@ -41,6 +41,7 @@ class ScreenRestorationTest {
         // Stored values are a compatibility contract, independent of class names.
         for ((identifier, screen) in mapOf(
             "Home" to Screen.Home,
+            "EbookConverter" to Screen.EbookConverter(),
             "CreateCategory" to Screen.CreateCategory,
             "CompressCategory" to Screen.CompressCategory,
             "OrganizeCategory" to Screen.OrganizeCategory,

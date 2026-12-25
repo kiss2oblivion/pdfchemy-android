@@ -4,6 +4,7 @@ import android.app.Service
 import android.content.Intent
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
+import com.pdfchemy.app.logic.OcrLanguage
 import android.os.Process
 import com.pdfchemy.app.security.*
 import com.pdfchemy.app.jail.engines.*
@@ -223,11 +224,11 @@ class PdfJailService : Service() {
 
         override fun executeOcr(operationId: Long, sourceFd: ParcelFileDescriptor?, targetFd: ParcelFileDescriptor?,
             expectedSha256: String, expectedSize: Long, scratchBinder: IBinder?,
-            progress: IPdfOcrProgressCallback?, callback: IPdfJailStringCallback) {
+            language: String, progress: IPdfOcrProgressCallback?, callback: IPdfJailStringCallback) {
             submit(operationId, listOfNotNull(sourceFd), listOfNotNull(targetFd), listOf(expectedSha256),
                 listOf(expectedSize), "{}", callback, scratchBinder) {
                 require(sourceFd != null && targetFd != null && progress != null)
-                PdfOcrEngineWorker.createSearchablePdf(this@PdfJailService, sourceFd, targetFd) { completed, total, saving ->
+                PdfOcrEngineWorker.createSearchablePdf(this@PdfJailService, sourceFd, targetFd, OcrLanguage.requireModel(language)) { completed, total, saving ->
                     progress.onProgress(operationId, completed, total, saving)
                 }
             }
@@ -393,7 +394,10 @@ class PdfJailService : Service() {
             "SEARCH_REDACT" -> com.pdfchemy.app.jail.engines.PdfRedactionEngineWorker.searchTargets(this@PdfJailService, sourceFd!!, paramsJson)
             "OFFICE_WORD" -> com.pdfchemy.app.jail.engines.OfficeExportEngineWorker.exportToWord(this@PdfJailService, sourceFd!!, targetFd!!)
             "OFFICE_EXCEL" -> com.pdfchemy.app.jail.engines.OfficeExportEngineWorker.exportToExcel(this@PdfJailService, sourceFd!!, targetFd!!)
-            "OFFICE_PPT" -> com.pdfchemy.app.jail.engines.OfficeExportEngineWorker.exportToPowerPoint(this@PdfJailService, sourceFd!!, targetFd!!, rendererBinder)
+            "OFFICE_PPT" -> com.pdfchemy.app.jail.engines.OfficeExportEngineWorker.exportToPowerPoint(
+                this@PdfJailService, sourceFd!!, targetFd!!, rendererBinder,
+                editableText = org.json.JSONObject(paramsJson).optBoolean("editableText")
+            )
             "ATTACHMENT_LIST" -> com.pdfchemy.app.jail.engines.PdfAttachmentEngineWorker.listAttachments(sourceFd!!)
             "ATTACHMENT_EXTRACT" -> com.pdfchemy.app.jail.engines.PdfAttachmentEngineWorker.extractAttachment(sourceFd!!, targetFd!!, paramsJson)
             "ATTACHMENT_REMOVE" -> com.pdfchemy.app.jail.engines.PdfAttachmentEngineWorker.removeAttachment(sourceFd!!, targetFd!!, paramsJson)
@@ -408,7 +412,10 @@ class PdfJailService : Service() {
             "REPAIR_DIAGNOSE" -> com.pdfchemy.app.jail.engines.PdfRepairEngineWorker.diagnose(sourceFd!!)
             "REPAIR_APPLY" -> com.pdfchemy.app.jail.engines.PdfRepairEngineWorker.repair(sourceFd!!, targetFd!!)
             "NUP_GENERATE" -> com.pdfchemy.app.jail.engines.PdfNUpEngineWorker.generateNUpPdf(sourceFd!!, targetFd!!, paramsJson)
-            "OCR_PROCESS" -> com.pdfchemy.app.jail.engines.PdfOcrEngineWorker.createSearchablePdf(this@PdfJailService, sourceFd!!, targetFd!!)
+            "OCR_PROCESS" -> com.pdfchemy.app.jail.engines.PdfOcrEngineWorker.createSearchablePdf(
+                this@PdfJailService, sourceFd!!, targetFd!!,
+                OcrLanguage.requireModel(org.json.JSONObject(paramsJson).optString("language", OcrLanguage.ENGLISH.model))
+            )
             "SIGNATURE_APPLY" -> error("Signature images require a verified extra descriptor")
             "SIGNATURE_DIGITAL" -> com.pdfchemy.app.jail.engines.SignatureEngineWorker.applyDigitalSignature(sourceFd!!, targetFd!!, paramsJson)
             "PDF_TO_EPUB" -> {

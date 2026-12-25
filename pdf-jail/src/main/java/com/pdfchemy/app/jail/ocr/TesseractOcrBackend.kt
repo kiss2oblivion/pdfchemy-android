@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.RectF
 import com.googlecode.tesseract.android.TessBaseAPI
+import com.pdfchemy.app.logic.OcrLanguage
 import java.io.ByteArrayOutputStream
 
 /**
@@ -14,24 +15,23 @@ import java.io.ByteArrayOutputStream
  */
 class TesseractOcrBackend(
     context: Context,
-    language: String = DEFAULT_LANGUAGE
+    private val language: String = DEFAULT_LANGUAGE
 ) : OcrBackend {
 
     companion object {
         const val DEFAULT_LANGUAGE = "eng"
         const val MAX_MODEL_BYTES = 30 * 1024 * 1024 // 30 MiB security bound
 
-        // Trusted and privately held within the isolated worker process
-        @Volatile
-        private var cachedModelData: ByteArray? = null
+        private data class Model(val language: OcrLanguage, val bytes: ByteArray)
+        @Volatile private var cachedModel: Model? = null
         private val lock = Any()
 
         fun getOrLoadModelData(context: Context, language: String): ByteArray {
-            check(language == DEFAULT_LANGUAGE) { "Untrusted/unsupported language: $language" }
-            cachedModelData?.let { return it }
+            val selected = OcrLanguage.requireModel(language)
+            cachedModel?.takeIf { it.language == selected }?.let { return it.bytes }
             synchronized(lock) {
-                cachedModelData?.let { return it }
-                val assetPath = "tessdata/$language.traineddata"
+                cachedModel?.takeIf { it.language == selected }?.let { return it.bytes }
+                val assetPath = "tessdata/${selected.model}.traineddata"
                 val output = ByteArrayOutputStream()
                 val chunk = ByteArray(8192)
                 var totalRead = 0
@@ -48,7 +48,7 @@ class TesseractOcrBackend(
                 }
                 val bytes = output.toByteArray()
                 check(bytes.isNotEmpty()) { "Tessdata model buffer is empty: $assetPath" }
-                cachedModelData = bytes
+                cachedModel = Model(selected, bytes)
                 return bytes
             }
         }
@@ -65,7 +65,7 @@ class TesseractOcrBackend(
 
     override fun recognize(bitmap: Bitmap): OcrResult {
         tess.setImage(bitmap)
-        val utf8Text = tess.utF8Text ?: ""
+        val utf8Text = normalizeRecognizedText(tess.utF8Text.orEmpty())
         val iterator = tess.resultIterator
 
         val blocks = mutableListOf<OcrBlock>()
@@ -97,7 +97,7 @@ class TesseractOcrBackend(
 
                     if (!wordText.isNullOrBlank()) {
                         val confidenceFraction = (wordConf / 100f).coerceIn(0f, 1f)
-                        currentLineElements.add(OcrElement(wordText.trim(), wordBox, confidenceFraction))
+                        currentLineElements.add(OcrElement(normalizeRecognizedText(wordText.trim()), wordBox, confidenceFraction))
                     }
 
                     if (iterator.isAtBeginningOf(rilBlock)) {
@@ -149,6 +149,16 @@ class TesseractOcrBackend(
         }
 
         return OcrResult(utf8Text, blocks)
+    }
+
+    private fun normalizeRecognizedText(text: String): String {
+        if (language != OcrLanguage.ROMANIAN.model) return text
+        // The Romanian model also emits the legacy cedilla forms.
+        return java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFC)
+            .replace('\u015e', '\u0218')
+            .replace('\u015f', '\u0219')
+            .replace('\u0162', '\u021a')
+            .replace('\u0163', '\u021b')
     }
 
     override fun close() {

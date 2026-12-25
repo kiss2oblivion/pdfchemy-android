@@ -1,0 +1,59 @@
+package com.pdfchemy.app.ui
+
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import com.pdfchemy.app.R
+
+internal enum class DraftExit { BACK, OPEN_FILE }
+
+internal class DocumentDraftExit {
+    private var prompt by mutableStateOf<DraftExit?>(null)
+    private var afterSave: DraftExit? = null
+
+    fun request(action: DraftExit, dirty: Boolean, proceed: (DraftExit) -> Unit) {
+        if (dirty) prompt = action else proceed(action)
+    }
+
+    fun finishSave(success: Boolean): DraftExit? {
+        val action = afterSave
+        afterSave = null
+        return action.takeIf { success }
+    }
+
+    @Composable
+    fun Confirm(onSave: () -> Unit, proceed: (DraftExit) -> Unit) {
+        val action = prompt ?: return
+        AlertDialog(
+            onDismissRequest = { prompt = null },
+            title = { Text(stringResource(R.string.dialog_unsaved_title)) },
+            text = { Text(stringResource(R.string.dialog_unsaved_message)) },
+            confirmButton = {
+                Button(onClick = {
+                    prompt = null
+                    afterSave = action
+                    onSave()
+                }) { Text(stringResource(R.string.dialog_unsaved_save)) }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = {
+                        prompt = null
+                        proceed(action)
+                    }) { Text(stringResource(R.string.dialog_unsaved_discard), color = MaterialTheme.colorScheme.error) }
+                    TextButton(onClick = { prompt = null }) { Text(stringResource(R.string.dialog_unsaved_continue)) }
+                }
+            }
+        )
+    }
+}

@@ -29,6 +29,7 @@ public class BatchOutputProvider extends ContentProvider {
     private volatile CountDownLatch creationRelease = new CountDownLatch(1);
     private volatile boolean creationEntered;
     private boolean blockCreation, returnExisting;
+    private String failCreationFor;
     @Override public boolean onCreate() {
         directory = new File(getContext().getCacheDir(), "sc03-batch-fixture");
         directory.mkdirs();
@@ -64,6 +65,7 @@ public class BatchOutputProvider extends ContentProvider {
                 creationRelease.countDown(); creationRelease = new CountDownLatch(1); creationEntered = false;
                 blockCreation = extras != null && extras.getBoolean("blockCreation");
                 returnExisting = extras != null && extras.getBoolean("returnExisting");
+                failCreationFor = extras == null ? null : extras.getString("failCreationFor");
                 release.countDown(); release = new CountDownLatch(1);
                 for (File file : directory.listFiles()) file.delete();
                 documents.clear(); sequence = writes = deleted = 0; firstId = blockedId = null;
@@ -80,6 +82,7 @@ public class BatchOutputProvider extends ContentProvider {
                 } finally { android.os.Binder.restoreCallingIdentity(identity); }
             }
             if ("release".equals(method)) release.countDown();
+            if ("allowCreation".equals(method)) failCreationFor = null;
             Bundle result = new Bundle();
             result.putInt("providerUid", android.os.Process.myUid());
             result.putString("firstId", firstId); result.putString("blockedId", blockedId);
@@ -90,6 +93,7 @@ public class BatchOutputProvider extends ContentProvider {
     }
     public synchronized String createDocument(String parent, String mime, String name) throws FileNotFoundException {
         if (!"root".equals(parent)) throw new FileNotFoundException();
+        if (failCreationFor != null && name.contains(failCreationFor)) throw new FileNotFoundException("Fixture creation failed");
         if (returnExisting) return "existing";
         String id = "doc_" + (++sequence);
         documents.put(id, new String[]{name, mime});

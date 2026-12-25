@@ -61,7 +61,6 @@ fun PageOrganizerScreen(
     onBack: () -> Unit
 ) {
     SecureScreenContent()
-    androidx.activity.compose.BackHandler { onBack() }
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val coroutineScope = rememberCoroutineScope()
@@ -71,6 +70,7 @@ fun PageOrganizerScreen(
     val session = remember { OrganizerSession() }
     var sessionTick by remember { mutableIntStateOf(0) }
     var isOrganizing by remember { mutableStateOf(false) }
+    var savedActions by remember { mutableStateOf<List<com.pdfchemy.app.logic.PageAction>>(emptyList()) }
     var loadFailed by remember { mutableStateOf(false) }
     var showMoveDialog by remember { mutableStateOf(false) }
     var movePosition by remember { mutableStateOf("") }
@@ -124,6 +124,7 @@ fun PageOrganizerScreen(
     fun loadOrganizerDocument(uri: Uri) {
         val ticket = latestLoad.begin()
         selectedPdfUri = uri
+        savedActions = emptyList()
         loadFailed = false
         coroutineScope.launch(Dispatchers.IO) {
             var pfd: ParcelFileDescriptor? = null
@@ -144,6 +145,7 @@ fun PageOrganizerScreen(
                     if (!latestLoad.isCurrent(ticket)) return@withContext
                     // UX-12: Initialize ALL pages with LOADING state immediately so source page identity is decoupled from preview
                     session.initialize(count)
+                    savedActions = session.toPageActions()
                     sessionTick++
                 }
 
@@ -169,22 +171,39 @@ fun PageOrganizerScreen(
 
     val pdfPickerLauncher = rememberVanguardPdfPicker { uri -> loadOrganizerDocument(uri) }
 
+    val draftExit = remember { DocumentDraftExit() }
+    fun proceed(action: DraftExit) {
+        when (action) {
+            DraftExit.BACK -> onBack()
+            DraftExit.OPEN_FILE -> pdfPickerLauncher.launch()
+        }
+    }
+    fun requestExit(action: DraftExit) {
+        if (!isOrganizing) draftExit.request(action, savedActions != session.toPageActions(), ::proceed)
+    }
+    androidx.activity.compose.BackHandler { requestExit(DraftExit.BACK) }
+
     val savePdfLauncher = rememberPreferredDocumentCreator("application/pdf") { destUri ->
-        if (destUri != null && selectedPdfUri != null && pageItems.isNotEmpty()) {
+        val uri = selectedPdfUri
+        if (destUri == null || uri == null || pageItems.isEmpty()) {
+            draftExit.finishSave(false)
+        } else {
+            val actions = session.toPageActions()
             isOrganizing = true
             coroutineScope.launch(Dispatchers.IO) {
-                // UX-12: Export actions preserve EVERY page identity regardless of thumbnail state
-                val actions = session.toPageActions()
-                val success = PdfPageOrganizer.reorganizePages(context, selectedPdfUri!!, destUri, actions)
+                val success = PdfPageOrganizer.reorganizePages(context, uri, destUri, actions)
                 withContext(Dispatchers.Main) {
                     isOrganizing = false
+                    val unchanged = session.toPageActions() == actions
+                    val next = draftExit.finishSave(success && unchanged)
                     if (success) {
+                        savedActions = actions
                         viewModel.notifySuccess(
                             context.getString(R.string.title_organizer_success),
                             context.getString(R.string.desc_organizer_success),
                             destUri
                         )
-                        onBack()
+                        if (unchanged) proceed(next ?: DraftExit.BACK)
                     } else {
                         viewModel.notifyError(context.getString(R.string.error_organizer_failed))
                     }
@@ -192,6 +211,11 @@ fun PageOrganizerScreen(
             }
         }
     }
+
+    draftExit.Confirm(
+        onSave = { savePdfLauncher.launch(com.pdfchemy.app.logic.FileUtil.generateSuggestedName(context, selectedPdfUri, "organized")) },
+        proceed = ::proceed
+    )
 
     if (loadFailed) {
         AlertDialog(onDismissRequest = { loadFailed = false },
@@ -205,14 +229,14 @@ fun PageOrganizerScreen(
             TopAppBar(
                 title = { Text(stringResource(R.string.menu_page_organizer), fontWeight = FontWeight.Bold) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = { requestExit(DraftExit.BACK) }, enabled = !isOrganizing) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.desc_back))
                     }
                 },
                 actions = {
                     if (selectedPdfUri != null) {
                         IconButton(
-                            onClick = { pdfPickerLauncher.launch(arrayOf("application/pdf")) },
+                            onClick = { requestExit(DraftExit.OPEN_FILE) },
                             enabled = !isOrganizing
                         ) {
                             Icon(Icons.Rounded.FolderOpen, contentDescription = stringResource(R.string.select_pdf))
@@ -266,7 +290,7 @@ fun PageOrganizerScreen(
                         )
                         Spacer(modifier = Modifier.height(28.dp))
                         Button(
-                            onClick = { pdfPickerLauncher.launch(arrayOf("application/pdf")) },
+                            onClick = { requestExit(DraftExit.OPEN_FILE) },
                             shape = RoundedCornerShape(12.dp),
                             contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp)
                         ) {

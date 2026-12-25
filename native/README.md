@@ -82,3 +82,11 @@ The original texts are retained under `native/licenses`. The JPEG software is
 based in part on the work of the Independent JPEG Group. Modifications comprise
 the repository's in-memory JNI patch and the source/toolchain wiring described
 above; these are not an upstream release.
+
+
+### Bundled Android OCR languages
+
+The Romanian, French, German and Spanish model files are byte-identical to the
+[official tessdata_fast 4.1.0 release](https://github.com/tesseract-ocr/tessdata_fast/tree/4.1.0).
+The build pins their SHA-256 digests. The models and upstream Apache 2.0 license
+are packaged under `pdf-jail/src/main/assets/tessdata`.

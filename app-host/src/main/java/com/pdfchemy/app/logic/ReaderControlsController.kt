@@ -76,10 +76,10 @@ object ReaderCommandCentreCatalog {
 
     val allSheetActions: List<ReaderCommandAction> = ReaderCommandAction.entries
 
-    fun resolveScreen(action: ReaderCommandAction, activeDocumentUri: Uri?): Screen {
+    fun resolveScreen(action: ReaderCommandAction, activeDocumentUri: Uri?, currentPageIndex: Int? = null): Screen {
         return when (action) {
-            ReaderCommandAction.EDIT_ANNOTATE -> Screen.PdfEditor(initialPdfUri = activeDocumentUri)
-            ReaderCommandAction.REFLOW_READER -> Screen.ReflowReader(initialUri = activeDocumentUri)
+            ReaderCommandAction.EDIT_ANNOTATE -> Screen.PdfEditor(initialPdfUri = activeDocumentUri, initialPageIndex = currentPageIndex)
+            ReaderCommandAction.REFLOW_READER -> Screen.ReflowReader(initialUri = activeDocumentUri, initialPageIndex = currentPageIndex)
             ReaderCommandAction.COMPRESS -> Screen.CompressPdf
             ReaderCommandAction.OCR_SEARCHABLE -> Screen.OcrPdf
             ReaderCommandAction.SIGN_PDF -> Screen.SignPdf

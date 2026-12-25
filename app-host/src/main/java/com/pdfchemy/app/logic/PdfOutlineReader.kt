@@ -24,24 +24,35 @@ data class ReflowDocumentData(
     val sections: List<ReflowSection>,
     val bookmarks: List<OutlineBookmark>,
     val isScannedOnly: Boolean = false,
-    val totalPages: Int = 0
+    val totalPages: Int = 0,
+    val pageLabels: Map<Int, String> = emptyMap()
 )
 
 object PdfOutlineReader {
 
-    private fun isEpub(context: Context, uri: Uri): Boolean {
+    internal fun isEpub(context: Context, uri: Uri): Boolean {
         val name = com.pdfchemy.app.utils.FileUtils.getFileName(context, uri) ?: uri.lastPathSegment ?: ""
         if (name.endsWith(".epub", ignoreCase = true)) return true
         val type = try { context.contentResolver.getType(uri) } catch (_: Exception) { null }
         return type?.contains("epub", ignoreCase = true) == true
     }
 
-    suspend fun loadReflowDocument(context: Context, sourceUri: Uri): ReflowDocumentData = withContext(Dispatchers.IO) {
+    suspend fun loadReflowDocument(
+        context: Context,
+        sourceUri: Uri,
+        includeSections: Boolean = true,
+        ocrMissingText: Boolean = false
+    ): ReflowDocumentData = withContext(Dispatchers.IO) {
         val tempFile = java.io.File.createTempFile("outline_", ".json", context.cacheDir)
         try {
             val isEpubDoc = isEpub(context, sourceUri)
             val params = JSONObject().apply {
                 put("isEpub", isEpubDoc)
+                put("includeSections", includeSections)
+                if (ocrMissingText) {
+                    put("ocrMissingText", true)
+                    put("language", OcrLanguagePreference.get(context).model)
+                }
             }.toString()
             
             val destUri = Uri.fromFile(tempFile)
@@ -67,7 +78,8 @@ object PdfOutlineReader {
                 },
                 bookmarks = contract.bookmarks.map(::mapBookmark),
                 isScannedOnly = contract.isScannedOnly,
-                totalPages = contract.totalPages
+                totalPages = contract.totalPages,
+                pageLabels = contract.pageLabels
             )
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -79,6 +91,6 @@ object PdfOutlineReader {
         }
     }
 
-    suspend fun extractOutline(context: Context, sourceUri: Uri): List<OutlineBookmark> = loadReflowDocument(context, sourceUri).bookmarks
+    suspend fun extractOutline(context: Context, sourceUri: Uri): List<OutlineBookmark> = loadReflowDocument(context, sourceUri, includeSections = false).bookmarks
     suspend fun extractReflowContent(context: Context, sourceUri: Uri): List<ReflowSection> = loadReflowDocument(context, sourceUri).sections
 }

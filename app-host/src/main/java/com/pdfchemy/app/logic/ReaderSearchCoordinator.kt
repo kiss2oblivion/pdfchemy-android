@@ -64,6 +64,7 @@ class ReaderSearchCoordinator(
     fun submitSearch(
         scope: CoroutineScope,
         searchQuery: String = query,
+        initialMatchIndex: Int = 0,
         searcher: suspend () -> List<TextMatchOccurrence>,
         onScrollToMatch: suspend (pageIndex: Int) -> Unit,
         onError: ((Throwable) -> Unit)? = null
@@ -86,11 +87,9 @@ class ReaderSearchCoordinator(
                     return@launch
                 }
                 matches = results
-                currentMatchIndex = 0
+                currentMatchIndex = initialMatchIndex.coerceIn(0, (results.size - 1).coerceAtLeast(0))
                 onStateChanged?.invoke()
-                if (results.isNotEmpty()) {
-                    onScrollToMatch(results[0].pageIndex)
-                }
+                currentMatch?.let { onScrollToMatch(it.pageIndex) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (t: Throwable) {
@@ -108,22 +107,24 @@ class ReaderSearchCoordinator(
         return job
     }
 
+    fun selectMatch(index: Int, onScrollToMatch: (pageIndex: Int) -> Unit): Boolean {
+        val match = matches.getOrNull(index) ?: return false
+        currentMatchIndex = index
+        onStateChanged?.invoke()
+        onScrollToMatch(match.pageIndex)
+        return true
+    }
+
     fun nextMatch(onScrollToMatch: (pageIndex: Int) -> Unit): Boolean {
         if (matches.isEmpty()) return false
         val newIdx = if (currentMatchIndex < matches.size - 1) currentMatchIndex + 1 else 0
-        currentMatchIndex = newIdx
-        onStateChanged?.invoke()
-        onScrollToMatch(matches[newIdx].pageIndex)
-        return true
+        return selectMatch(newIdx, onScrollToMatch)
     }
 
     fun previousMatch(onScrollToMatch: (pageIndex: Int) -> Unit): Boolean {
         if (matches.isEmpty()) return false
         val newIdx = if (currentMatchIndex > 0) currentMatchIndex - 1 else matches.size - 1
-        currentMatchIndex = newIdx
-        onStateChanged?.invoke()
-        onScrollToMatch(matches[newIdx].pageIndex)
-        return true
+        return selectMatch(newIdx, onScrollToMatch)
     }
 
     fun cancelAndInvalidate() {

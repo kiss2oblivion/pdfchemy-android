@@ -6,10 +6,8 @@
 package com.pdfchemy.app.ui
 
 import android.content.Context
-import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import android.net.Uri
-import android.os.ParcelFileDescriptor
 import android.widget.Toast
 import kotlinx.coroutines.NonCancellable
 import androidx.activity.compose.BackHandler
@@ -43,6 +41,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
@@ -52,7 +52,6 @@ import com.pdfchemy.app.R
 import com.pdfchemy.app.logic.AcroFormEngine
 import com.pdfchemy.app.logic.FormFieldType
 import com.pdfchemy.app.logic.InteractiveFieldSpec
-import com.pdfchemy.app.utils.AppLogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -71,19 +70,16 @@ fun FormBuilderScreen(
     initialPdfUri: Uri? = null,
     onBack: () -> Unit
 ) {
-    BackHandler { onBack() }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     var selectedPdfUri by remember { mutableStateOf<Uri?>(initialPdfUri) }
-    var totalPages by remember { mutableIntStateOf(0) }
     var currentPageIndex by remember { mutableIntStateOf(0) }
-    var currentPageBitmap by remember { mutableStateOf<Bitmap?>(null) }
-    var isRenderingPage by remember { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
 
     var selectedTool by remember { mutableStateOf(FormBuilderToolType.TEXT) }
     val placedFields = remember { mutableStateListOf<InteractiveFieldSpec>() }
+    var savedFields by remember { mutableStateOf<List<InteractiveFieldSpec>>(emptyList()) }
 
     // Dialog state for creating / editing field
     var pendingTapRatio by remember { mutableStateOf<Pair<Float, Float>?>(null) }
@@ -94,58 +90,32 @@ fun FormBuilderScreen(
 
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
 
-    fun renderCurrentPage(uri: Uri, pageIdx: Int) {
-        isRenderingPage = true
-        scope.launch {
-            try {
-                withContext(Dispatchers.IO) {
-                    var pfd: ParcelFileDescriptor? = null
-                    try {
-                        pfd = context.contentResolver.openFileDescriptor(uri, "r")
-                        if (pfd != null) {
-                            totalPages = com.pdfchemy.app.sandbox.NativeRendererCoordinator.getPageCount(context, pfd) ?: 0
-                            if (pageIdx in 0 until totalPages) {
-                                val bmp = com.pdfchemy.app.sandbox.NativeRendererCoordinator.renderPageToBitmap(context, pfd, pageIdx, 720)
-                                if (bmp != null) {
-                                    withContext(Dispatchers.Main) {
-                                        currentPageBitmap?.recycle()
-                                        currentPageBitmap = bmp
-                                    }
-                                }
-                            }
-                        }
-                    } finally {
-                        pfd?.close()
-                    }
-                }
-            } catch (e: Exception) {
-                AppLogger.e("FormBuilder: Failed to render page $pageIdx", e)
-            } finally {
-                isRenderingPage = false
-            }
-        }
-    }
-
-    LaunchedEffect(selectedPdfUri, currentPageIndex) {
-        selectedPdfUri?.let { renderCurrentPage(it, currentPageIndex) }
-    }
-
-    val currentBmp by rememberUpdatedState(currentPageBitmap)
-    DisposableEffect(Unit) {
-        onDispose {
-            currentBmp?.let { if (!it.isRecycled) it.recycle() }
-        }
-    }
+    val preview = rememberEditablePdfPage(selectedPdfUri, currentPageIndex)
+    val totalPages = preview.count
+    val currentPageBitmap = preview.bitmap
+    val isRenderingPage = preview.loading
 
     val filePickerLauncher = rememberVanguardPdfPicker { uri ->
         selectedPdfUri = uri
         currentPageIndex = 0
         placedFields.clear()
+        savedFields = emptyList()
+    }
+
+    val draftExit = remember { DocumentDraftExit() }
+    fun proceed(action: DraftExit) {
+        when (action) {
+            DraftExit.BACK -> onBack()
+            DraftExit.OPEN_FILE -> filePickerLauncher.launch(arrayOf("application/pdf"))
+        }
     }
 
     val saveFileLauncher = rememberPreferredDocumentCreator("application/pdf") { destUri ->
         val srcUri = selectedPdfUri
-        if (destUri != null && srcUri != null) {
+        if (destUri == null || srcUri == null) {
+            draftExit.finishSave(false)
+        } else {
+            val fieldsToSave = placedFields.toList()
             isSaving = true
             scope.launch {
                 try {
@@ -153,10 +123,13 @@ fun FormBuilderScreen(
                         context = context,
                         sourceUri = srcUri,
                         destUri = destUri,
-                        fields = placedFields.toList()
+                        fields = fieldsToSave
                     )
                     com.pdfchemy.app.logic.OutputPolicy.finalizeOutput(context, destUri, success)
                     if (success) {
+                        savedFields = fieldsToSave
+                        val next = draftExit.finishSave(placedFields.toList() == fieldsToSave)
+                        if (next != null) proceed(next)
                         Toast.makeText(context, context.getString(R.string.form_builder_success), Toast.LENGTH_LONG).show()
                     } else {
                         Toast.makeText(context, context.getString(R.string.error), Toast.LENGTH_SHORT).show()
@@ -172,11 +145,21 @@ fun FormBuilderScreen(
                     }
                     Toast.makeText(context, context.getString(R.string.error), Toast.LENGTH_SHORT).show()
                 } finally {
+                    draftExit.finishSave(false)
                     isSaving = false
                 }
             }
         }
     }
+
+    fun requestExit(action: DraftExit) {
+        if (!isSaving) draftExit.request(action, placedFields.toList() != savedFields, ::proceed)
+    }
+    BackHandler { requestExit(DraftExit.BACK) }
+    draftExit.Confirm(
+        onSave = { saveFileLauncher.launch(com.pdfchemy.app.logic.FileUtil.generateSuggestedName(context, selectedPdfUri, "fillable")) },
+        proceed = ::proceed
+    )
 
     Scaffold(
         topBar = {
@@ -188,7 +171,7 @@ fun FormBuilderScreen(
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = { requestExit(DraftExit.BACK) }, enabled = !isSaving) {
                         Icon(
                             Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = stringResource(R.string.desc_back)
@@ -197,7 +180,7 @@ fun FormBuilderScreen(
                 },
                 actions = {
                     if (selectedPdfUri != null) {
-                        IconButton(onClick = { filePickerLauncher.launch(arrayOf("application/pdf")) }) {
+                        IconButton(onClick = { requestExit(DraftExit.OPEN_FILE) }, enabled = !isSaving) {
                             Icon(Icons.Rounded.FolderOpen, contentDescription = stringResource(R.string.select_pdf))
                         }
                     }
@@ -465,10 +448,14 @@ fun FormBuilderScreen(
                 ) {
                     if (isRenderingPage) {
                         CircularProgressIndicator()
+                    } else if (currentPageBitmap == null) {
+                        Text(stringResource(R.string.document_load_recovery))
                     } else {
                         currentPageBitmap?.let { bmp ->
+                            val pageDescription = stringResource(R.string.reader_page_content_desc, currentPageIndex + 1)
                             Box(
                                 modifier = Modifier
+                                    .semantics { contentDescription = pageDescription }
                                     .fillMaxHeight()
                                     .aspectRatio(bmp.width.toFloat() / bmp.height.toFloat())
                                     .clip(RoundedCornerShape(8.dp))

@@ -9,6 +9,41 @@ import org.junit.Test
 
 class PdfDiffEngineTest {
 
+    @Test fun rangesPreservePhysicalIndicesAndRejectInvalidInput() {
+        assertEquals(2..4, PdfDiffEngine.parseRange("3-5", 10, 1))
+        assertEquals(8..8, PdfDiffEngine.parseRange("9", 10, 1))
+        assertEquals(0..9, PdfDiffEngine.parseRange("", 10, 1))
+        val failure = assertThrows(PdfDiffEngine.InvalidPageRange::class.java) {
+            PdfDiffEngine.parseRange("2-11", 10, 2)
+        }
+        assertEquals(2, failure.documentNumber)
+        assertEquals(10, failure.pageCount)
+    }
+
+    @Test fun findsChangesAfterTheFormerLineCutoff() {
+        val unchanged = (1..900).map { "Unchanged line $it" }
+        val delta = PdfDiffEngine.computeLineDiff(unchanged + "Before", unchanged + "After")
+        assertEquals(listOf("Before"), delta.removed)
+        assertEquals(listOf("After"), delta.added)
+    }
+
+    @Test fun largeUnmatchedTextIsReportedInFullAsBlocks() {
+        val original = (1..1100).map { "Original line $it" }
+        val revised = (1..1200).map { "Revised line $it" }
+        val delta = PdfDiffEngine.computeLineDiff(original, revised)
+        assertTrue(delta.shownAsBlock)
+        assertEquals(original, delta.removed)
+        assertEquals(revised, delta.added)
+
+        val page = PageDiffResult(0, 5f, null, delta.added, delta.removed, 2, 4, "Page 3 vs 5", delta.shownAsBlock)
+        val report = java.io.StringWriter()
+        PdfDiffEngine.writeReport(report, DocumentDiffSummary(11, 12, 0, 1, listOf(page), 2..2, 4..4), "before.pdf", "after.pdf")
+        assertTrue(report.toString().contains("before.pdf (3-3 of 11)"))
+        assertTrue(report.toString().contains("after.pdf (5-5 of 12)"))
+        assertTrue(report.toString().contains("+ Revised line 1200"))
+        assertTrue(report.toString().contains("- Original line 1100"))
+    }
+
     @Test
     fun testAlignPages_identicalDocuments_matchesSequential() {
         val doc1 = listOf(

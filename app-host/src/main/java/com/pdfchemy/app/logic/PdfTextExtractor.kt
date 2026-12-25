@@ -15,7 +15,8 @@ object PdfTextExtractor {
 
     suspend fun extractText(context: Context, sourceUri: Uri, destUri: Uri): Boolean = withContext(Dispatchers.IO) {
         try {
-            PdfGateway.executeEngine(context, "TEXT_EXTRACT", sourceUri, destUri, "{}")
+            val params = org.json.JSONObject().put("language", OcrLanguagePreference.get(context).model)
+            PdfGateway.executeEngine(context, "TEXT_EXTRACT", sourceUri, destUri, params.toString())
             true
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -30,7 +31,10 @@ object PdfTextExtractor {
         try {
             val tempFile = File.createTempFile("ocr_", ".txt", context.cacheDir).also { temporary = it }
             val destUri = Uri.fromFile(tempFile)
-            val params = org.json.JSONObject().apply { put("forceOcr", true) }.toString()
+            val params = org.json.JSONObject().apply {
+                put("forceOcr", true)
+                put("language", OcrLanguagePreference.get(context).model)
+            }.toString()
             PdfGateway.executeEngine(context, "TEXT_EXTRACT", sourceUri, destUri, params)
             require(tempFile.length() <= SecurityLimits.MAX_TEXT_BYTES) { "OCR text exceeds size limit" }
             val text = tempFile.bufferedReader(Charsets.UTF_8).use { reader ->

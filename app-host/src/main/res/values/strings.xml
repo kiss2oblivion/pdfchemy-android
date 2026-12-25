@@ -232,6 +232,15 @@
 <string name="title_batch_compress_result">Batch Compression Finished</string>
 <string name="msg_batch_compress_success_all" tools:ignore="PluralsCandidate">Successfully compressed all %1$d files!\nTotal space saved: %2$s</string>
 <string name="msg_batch_compress_success_partial" tools:ignore="PluralsCandidate">Successfully compressed %1$d of %2$d files.\nTotal space saved: %3$s</string>
+<string name="batch_result_file_saved">Saved %1$s</string>
+<string name="batch_result_create_failed">Could not create the output file</string>
+<string name="batch_result_compression_failed">Could not compress this PDF</string>
+<string name="batch_result_retry_failed">Retry failed files</string>
+<string name="shared_pdf_batch_empty">PDFchemy could not open any of the shared files.</string>
+<string name="shared_pdf_batch_limit">Share up to %1$d PDFs at a time.</string>
+<string name="shared_pdf_batch_skipped">PDFchemy skipped shared files it could not open.</string>
+<string name="shared_pdf_batch_busy">Share these PDFs again when the current operation finishes.</string>
+<string name="shared_pdf_batch_encrypted">The shared batch contains a locked PDF. Open that PDF separately to unlock it.</string>
 <string name="msg_batch_compress_fail">Failed to compress any files in the batch.</string>
 <string name="desc_share_output">Share Output</string>
 <string name="desc_go_premium">Go Premium</string>
@@ -585,7 +594,16 @@
 <string name="error_layout_failed">Failed to generate layout.</string>
 <string name="menu_compare_pdfs">Compare Two PDFs</string>
 <string name="menu_compare_pdfs_desc">Spot differences, visual changes, and edited text between revisions</string>
-<string name="compare_headline">PDF Revision Comparator</string>
+<string name="compare_original_range">Original PDF pages</string>
+    <string name="compare_revised_range">Revised PDF pages</string>
+    <string name="compare_range_placeholder">All pages or a range like 2-5</string>
+    <string name="compare_invalid_range">Document %1$d has %2$d pages. Enter a page or a range within those pages.</string>
+    <string name="compare_range_limit" tools:ignore="PluralsCandidate">Compare up to %1$d pages from each PDF at a time.</string>
+    <string name="compare_error">Could not compare these PDFs. Try a smaller page range.</string>
+    <string name="compare_text_block_notice">Large text differences are shown as changed blocks.</string>
+    <string name="compare_share_report">Share comparison report</string>
+    <string name="compare_report_error">Could not share the comparison report.</string>
+    <string name="compare_headline">PDF Revision Comparator</string>
 <string name="compare_subtitle">Select two versions of a document to highlight visual alterations and line edits.</string>
 <string name="select_original_pdf">Select Original PDF (Doc A)</string>
 <string name="select_modified_pdf">Select Modified PDF (Doc B)</string>
@@ -600,15 +618,18 @@
     <!-- Office Exporter Strings -->
 <string name="title_office_exporter">Office Exporter</string>
 <string name="banner_office_exporter_title">Export PDF to Office</string>
-<string name="banner_office_exporter_desc" formatted="false">Convert your PDF into editable Microsoft Word, Excel, or PowerPoint files with 100% offline privacy.</string>
+<string name="banner_office_exporter_desc" formatted="false">Convert PDF files to Word, Excel, or PowerPoint on your device.</string>
 <string name="step_select_pdf">1. Select PDF Document</string>
 <string name="btn_choose_pdf_file">Choose PDF Document</string>
 <string name="tap_to_change_file">Tap to choose a different PDF</string>
 <string name="tap_to_browse">Tap to browse PDF from device</string>
 <string name="step_choose_format">2. Choose Office Format</string>
-<string name="info_word_export">Exports document text, paragraphs, headers, and page breaks into a standard Microsoft Word (.docx) file.</string>
-<string name="info_excel_export">Extracts structured tables, numerical data, and rows into an indexed Microsoft Excel (.xlsx) spreadsheet.</string>
-<string name="info_pptx_export">Turns PDF pages into presentation slides with title headers, bullet points, and visual slide backdrops in Microsoft PowerPoint (.pptx).</string>
+<string name="info_word_export">Exports selectable PDF text as editable Word (.docx) paragraphs. It also extracts headings and basic text styling when recognizable. Run OCR first for scanned text. Graphics are omitted.</string>
+<string name="info_excel_export">Rebuilds table cells from positioned PDF text. Keeps blank cells and preserves identifiers with leading zeros.</string>
+<string name="info_pptx_export">Places each PDF page on a slide as an image to preserve its appearance.</string>
+<string name="pptx_page_images">Page images</string>
+<string name="pptx_editable_text">Editable text</string>
+<string name="info_pptx_editable_text">Places selectable PDF text in editable text boxes. Slides with text omit graphics. Pages without selectable text become images.</string>
 <string name="converting_to_office">Converting to Office…</string>
 <string name="btn_export_office_file">Export as %1$s</string>
 <string name="title_office_export_success">Export Complete</string>
@@ -1122,14 +1143,30 @@
     <string name="ocr_saving_pdf">Saving searchable PDF…</string>
     <string name="menu_more_tools">All Tools</string>
     <string name="reader_action_search">Search Document</string>
+    <string name="reader_submit_search">Run search</string>
     <string name="reader_toc_title">Table of Contents</string>
     <string name="reader_fit_width">Fit Width</string>
     <string name="reader_fit_page">Fit Page</string>
     <string name="reader_search_hint">Search document…</string>
     <string name="reader_action_clear_search">Clear Search</string>
     <string name="reader_search_no_matches">No matches found</string>
+    <string name="reader_page_label_indicator">Page %1$s (%2$d of %3$d)</string>
+    <string name="reader_page_label_jump_hint">Enter a printed page label or # followed by the physical page number.</string>
     <string name="reader_page_indicator">Page %1$d of %2$d</string>
     <string name="reader_page_badge_compact">%1$d / %2$d</string>
+    <string name="reader_tap_to_show_controls">Tap to show controls</string>
+    <string name="reader_show_controls">Show reader controls</string>
+    <string name="reader_navigation_title">Pages and bookmarks</string>
+    <string name="reader_saved_pages">Saved pages</string>
+    <string name="reader_save_page">Save current page</string>
+    <string name="reader_remove_saved_page">Remove current page from saved pages</string>
+    <string name="reader_no_saved_pages">No saved pages yet</string>
+    <string name="reader_page_thumbnails">Page thumbnails</string>
+    <string name="reader_search_results">Search results</string>
+    <string name="reader_keep_screen_awake">Keep screen awake</string>
+    <string name="reader_go_to_page">Go to page</string>
+    <string name="reader_jumped_to_page">On page %1$d</string>
+    <string name="reader_back_to_page">Back to page %1$d</string>
     <string name="reader_page_content_desc">Page %1$d</string>
     <string name="reader_reset_zoom_fmt">%1$.1fx • Reset</string>
     <string name="previous_match">Previous Match</string>
@@ -1241,6 +1278,10 @@
     <string name="error_no_app_open_item">No app can open this item. Check file access and try again.</string>
     <string name="error_no_sharing_app">No sharing app is available. Open or browse the saved files instead.</string>
     <string name="history_remove_entry_desc">Remove %1$s from history</string>
+    <string name="linearize_header_label">Fast Web View header</string>
+    <string name="linearize_header_present">Present, unverified</string>
+    <string name="linearize_header_inconsistent">Inconsistent</string>
+    <string name="linearize_header_missing">Absent</string>
     <string name="linearize_label_size">Size:</string>
     <string name="linearize_label_pages">Pages:</string>
     <string name="dialog_clear_markdown_title">Clear Markdown Editor?</string>
@@ -1328,7 +1369,7 @@
     <string name="placeholder_example_mb">e.g. 1.5</string>
     <string name="markdown_stats_words_chars" tools:ignore="PluralsCandidate">%1$d words · %2$d chars</string>
     <string name="metadata_clean_document">Clean document — zero personal tracking metadata detected.</string>
-    <string name="ocr_info_body">Scanned documents and pictures of text will be indexed with an invisible, high-precision text layer. You can select, copy, and search words anywhere inside the new PDF.</string>
+    <string name="ocr_info_body">Pages without readable text receive a searchable text layer. Existing text and page artwork stay in the PDF.</string>
     <string name="select_pdf_extract_images">Select a PDF to extract all embedded images.</string>
     <string name="custom_stamp_placeholder">e.g. REVIEWED, COPY, CONFIDENTIAL</string>
     <string name="quick_fill_dialog_text_title">Text to Place</string>
@@ -1336,6 +1377,7 @@
     <string name="quick_fill_dialog_sign_title">Draw Signature</string>
     <string name="quick_fill_btn_place_signature">Place Signature</string>
     <string name="redact_targets_found">Targets Found (%1$d)</string>
+    <string name="ocr_language_choice">OCR language: %1$s</string>
     <string name="reflow_ocr_extracted">OCR Extracted</string>
     <string name="audio_export_progress_projected">%1$d%% (%2$d MB projected)</string>
     <string name="reader_toc_empty">No document outlines found in this PDF.</string>
@@ -1425,4 +1467,7 @@
     <string name="billing_opening_play">Opening Google Play…</string>
     <string name="billing_checkout_network_error">Network error opening checkout. Check your connection and try again.</string>
     <string name="billing_checkout_failed">Google Play could not open checkout. Check your connection and try again.</string>
+    <string name="saved_scans_title">Saved scans</string>
+    <string name="saved_scans_description">Open PDFs saved by the scanner</string>
+    <string name="saved_scans_empty">No scans saved on this device yet.</string>
 </resources>

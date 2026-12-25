@@ -29,6 +29,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.currentCoroutineContext
 import java.io.File
 import java.io.FileInputStream
 import androidx.compose.ui.res.stringResource
@@ -279,19 +280,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         val context = getApplication<Application>()
                         launchTeardownIfNeeded(opId, opRecord, jobToJoin, context)
                     }
-                    if (v is UiState.Success || v is UiState.Warning) {
+                    if (v is UiState.Success || v is UiState.Warning || v is UiState.CompressionBatchComplete) {
                         val outputUris = when (v) {
                             is UiState.Success -> v.outputUris
                             is UiState.Warning -> v.outputUris
+                            is UiState.CompressionBatchComplete -> v.outputUris
                             else -> emptyList()
                         }
                         if (outputUris.isNotEmpty()) {
-                            recordCompletedOpportunity(if (v is UiState.Success) "success" else "warning", outputUris)
+                            recordCompletedOpportunity(if (v is UiState.Warning) "warning" else "success", outputUris)
                         }
                         val opId = currentOperationId
                         if (opId != 0L) {
                             val opRecord = activeOperations.remove(opId)
-                            opRecord?.outputs?.forEach { tracked ->
+                            opRecord?.outputs?.takeUnless { v is UiState.CompressionBatchComplete }?.forEach { tracked ->
                                 tracked.publicationState = com.pdfchemy.app.logic.PublicationState.PUBLISHED
                                 com.pdfchemy.app.logic.OutputPolicy.markPublished(tracked.uri)
                             }
@@ -312,7 +314,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         _canCancelOperation.value = false
                         runningJob?.cancel()
                     }
-                    if (v is UiState.Success || v is UiState.Warning || v is UiState.Error || v is UiState.Idle) {
+                    if (v !is UiState.Processing && v !is UiState.BatchProcessing) {
                         ocrProgressRequests.invalidate()
                     }
                     _uiStateInternal.value = v
@@ -330,6 +332,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var editorSourceUri: Uri? = null
     var editorPage = 0
     data class ReaderPosition(val page: Int, val offset: Int)
+    internal data class ReaderSearchSession(val uri: Uri, val query: String, val submitted: Boolean, val matchIndex: Int)
+    internal var readerSearchSession: ReaderSearchSession? = null
     val readerPositions = object : LinkedHashMap<String, ReaderPosition>(32, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ReaderPosition>?): Boolean {
             return size > 32
@@ -367,6 +371,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun exitReader() {
+        readerSearchSession = null
         readerNavigation.onExitReader()
         readerSourceUri = null
     }
@@ -633,10 +638,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         object Idle : UiState()
         data class Processing(val taskNameResId: Int? = null, val completedPages: Int = 0, val totalPages: Int = 0) : UiState()
         data class BatchProcessing(val current: Int, val total: Int, val currentFileName: String, val completed: Int = (current - 1).coerceAtLeast(0)) : UiState()
+        data class CompressionBatchComplete(val folder: Uri, val files: List<BatchCompressionItem>) : UiState() {
+            val outputUris = files.mapNotNull { it.output }
+            val hasFailures = outputUris.size < files.size
+        }
         data class Success(val title: String, val message: String, val outputUris: List<Uri> = emptyList(), val outputFolderUri: Uri? = null) : UiState()
         data class Warning(val title: String, val message: String, val outputUris: List<Uri> = emptyList()) : UiState()
         data class Error(val message: String, val technicalDetails: String? = null) : UiState()
     }
+
+    data class BatchCompressionItem(
+        val input: SelectedFile,
+        val output: Uri? = null,
+        val bytesSaved: Long = 0,
+        @param:androidx.annotation.StringRes val errorMessage: Int? = null
+    )
 
     data class SelectedFile(
         val uri: Uri,
@@ -1006,100 +1022,119 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // [FEATURE: Batch PDF Compressor] (FEATURES_REGISTRY Android §1: Compression & Optimization)
     // =============================================================================================
     fun compressBatch(context: Context, destTreeUri: Uri) {
+        runCompressionBatch(context, destTreeUri, _selectedFiles.value.map { BatchCompressionItem(it) })
+    }
+
+    fun retryFailedCompression(context: Context) {
+        val previous = _uiStateInternal.value as? UiState.CompressionBatchComplete ?: return
+        if (previous.hasFailures) runCompressionBatch(context, previous.folder, previous.files)
+    }
+
+    private fun runCompressionBatch(context: Context, destTreeUri: Uri, files: List<BatchCompressionItem>) {
         tryAdmitOperation {
             _uiState.value = UiState.Processing()
-            val files = _selectedFiles.value
+            val results = files.toMutableList()
+            val pending = files.indices.filter { files[it].output == null }
+            val options = com.pdfchemy.app.logic.CompressionDefaults(
+                _compressionQuality.value, _useGrayscale.value, _useLossless.value, _stripMetadata.value
+            )
+            val targetMb = _targetMb.value
             val operationInputs = com.pdfchemy.app.logic.StagedSelectionOwner().apply {
-                retainOnly(files.map { it.uri })
+                retainOnly(pending.map { files[it].input.uri })
             }
             activeJob = viewModelScope.launch(Dispatchers.IO) {
-            try {
-                if (files.isEmpty()) {
-                    _uiState.value = UiState.Error(context.getString(R.string.msg_no_files_batch))
-                    return@launch
-                }
+                try {
+                    check(pending.isNotEmpty()) { context.getString(R.string.msg_no_files_batch) }
+                    val directory = DocumentFile.fromTreeUri(context, destTreeUri)
+                    check(directory != null && directory.exists()) { context.getString(R.string.msg_invalid_folder) }
 
-                val directory = androidx.documentfile.provider.DocumentFile.fromTreeUri(context, destTreeUri)
-                if (directory == null || !directory.exists()) {
-                    _uiState.value = UiState.Error(context.getString(R.string.msg_invalid_folder))
-                    return@launch
-                }
-
-                val total = files.size
-                var successCount = 0
-                val sizeSavedMap = mutableMapOf<Int, Long>()
-                val outputUris = mutableListOf<Uri>()
-
-                files.forEachIndexed { index, selectedFile ->
-                    _uiState.value = UiState.BatchProcessing(index + 1, total, selectedFile.name)
-
-                    val outputName = "compressed_${selectedFile.name}"
-                    val outputDoc = com.pdfchemy.app.logic.OutputPolicy.createCopy(directory, "application/pdf", outputName)
-                    addPendingOutputUri(outputDoc.uri)
-
-                    val compressResult = try { PdfCompressor.compressPdf(
-                        context = context,
-                        sourceUri = selectedFile.uri,
-                        destUri = outputDoc.uri,
-                        quality = _compressionQuality.value,
-                        useGrayscale = _useGrayscale.value,
-                        useLossless = _useLossless.value,
-                        stripMetadata = _stripMetadata.value,
-                        targetMb = _targetMb.value
-                    ) } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                        com.pdfchemy.app.logic.OutputPolicy.deleteIfFresh(context, outputDoc.uri)
-                        removePendingOutputUri(outputDoc.uri)
-                        throw cancelled
-                    }
-
-                    compressResult.onSuccess { report ->
-                        markOutputPublished(outputDoc.uri)
-                        outputUris.add(outputDoc.uri)
-                        val compressedSize = try {
-                            context.contentResolver.openFileDescriptor(outputDoc.uri, "r")?.use { it.statSize } ?: -1L
-                        } catch (e: Exception) {
-                            if (e is kotlinx.coroutines.CancellationException) throw e
-                            -1L }
-                        if (report.originalSize > 0 && compressedSize > 0 && compressedSize < report.originalSize) {
-                            sizeSavedMap[index] = report.originalSize - compressedSize
+                    pending.forEachIndexed { attempt, index ->
+                        val input = files[index].input
+                        synchronized(operationAdmissionLock) {
+                            ensureActive()
+                            _uiState.value = UiState.BatchProcessing(attempt + 1, pending.size, input.name)
                         }
-                        successCount++
-                    }.onFailure { error ->
-                        if (error is kotlinx.coroutines.CancellationException) throw error
-                        com.pdfchemy.app.logic.OutputPolicy.deleteIfFresh(context, outputDoc.uri)
-                        removePendingOutputUri(outputDoc.uri)
+                        results[index] = compressBatchItem(context, directory, input, options, targetMb)
+                    }
+
+                    // Cancellation and completion must not race to replace the UI state.
+                    synchronized(operationAdmissionLock) {
+                        ensureActive()
+                        if (files.none { it.output != null } && results.any { it.output != null }) {
+                            recordHistoryAsync(
+                                destTreeUri,
+                                context.getString(R.string.label_batch_compress_folder),
+                                context.getString(R.string.action_compress_batch)
+                            )
+                            refreshHistory()
+                        }
+                        _uiState.value = UiState.CompressionBatchComplete(destTreeUri, results.toList())
+                    }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    synchronized(operationAdmissionLock) {
+                        ensureActive()
+                        _uiState.value = UiState.Error(error.message ?: context.getString(R.string.msg_batch_compress_fail))
                     }
                 }
+            }.also { job -> job.invokeOnCompletion { operationInputs.close() } }
+        }
+    }
 
-                if (successCount == total) {
-                    recordHistoryAsync(destTreeUri, context.getString(R.string.label_batch_compress_folder), context.getString(R.string.action_compress_batch))
-                    refreshHistory()
-                    val totalSavedBytes = sizeSavedMap.values.sum()
-                    val totalSavedStr = formatSize(totalSavedBytes)
-                    _uiState.value = UiState.Success(
-                        context.getString(R.string.title_batch_compress_result),
-                        context.getString(R.string.msg_batch_compress_success_all, total, totalSavedStr),
-                        outputUris
-                    )
-                } else if (successCount > 0) {
-                    recordHistoryAsync(destTreeUri, context.getString(R.string.label_batch_compress_folder), context.getString(R.string.action_compress_batch))
-                    refreshHistory()
-                    val totalSavedBytes = sizeSavedMap.values.sum()
-                    val totalSavedStr = formatSize(totalSavedBytes)
-                    _uiState.value = UiState.Success(
-                        context.getString(R.string.title_batch_compress_result),
-                        context.getString(R.string.msg_batch_compress_success_partial, successCount, total, totalSavedStr),
-                        outputUris
-                    )
-                } else {
-                    _uiState.value = UiState.Error(context.getString(R.string.msg_batch_compress_fail))
-                }
+    private suspend fun compressBatchItem(
+        context: Context,
+        directory: DocumentFile,
+        input: SelectedFile,
+        options: com.pdfchemy.app.logic.CompressionDefaults,
+        targetMb: Float?
+    ): BatchCompressionItem {
+        val output = try {
+            com.pdfchemy.app.logic.OutputPolicy.createCopy(directory, "application/pdf", "compressed_${input.name}").uri
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            AppLogger.e("Batch PDF destination creation failed", error)
+            return BatchCompressionItem(input, errorMessage = R.string.batch_result_create_failed)
+        }
+        val coroutine = currentCoroutineContext()
+        var published = false
+        try {
+            synchronized(operationAdmissionLock) {
+                coroutine.ensureActive()
+                addPendingOutputUri(output)
+            }
+            val report = PdfCompressor.compressPdf(
+                context = context,
+                sourceUri = input.uri,
+                destUri = output,
+                quality = options.quality,
+                useGrayscale = options.grayscale,
+                useLossless = options.lossless,
+                stripMetadata = options.stripMetadata,
+                targetMb = targetMb
+            ).getOrThrow()
+            markOutputPublished(output)
+            published = true
+            val size = try {
+                context.contentResolver.openFileDescriptor(output, "r")?.use { it.statSize } ?: -1L
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
-            } catch (error: Exception) {
-                _uiState.value = UiState.Error(error.message ?: context.getString(R.string.msg_batch_compress_fail))
+            } catch (_: Exception) {
+                -1L
             }
-        }.also { job -> job.invokeOnCompletion { operationInputs.close() } }
+            val saved = if (size > 0 && report.originalSize > size) report.originalSize - size else 0
+            return BatchCompressionItem(input, output, saved)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            AppLogger.e("Batch PDF compression failed", error)
+            return BatchCompressionItem(input, errorMessage = R.string.batch_result_compression_failed)
+        } finally {
+            if (!published) {
+                com.pdfchemy.app.logic.OutputPolicy.deleteIfFresh(context, output)
+                removePendingOutputUri(output)
+            }
         }
     }
 
@@ -1814,6 +1849,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         sourceUri: Uri,
         destUri: Uri,
         modifications: Map<Int, com.pdfchemy.app.logic.PageModification>,
+        onCancelled: () -> Unit = {},
         onComplete: (Boolean) -> Unit
     ) {
         tryAdmitOperation(onReject = { onComplete(false) }) {
@@ -1845,7 +1881,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     onComplete(false)
                 }
             }
-        }
+            }.also { job ->
+                job.invokeOnCompletion { cause ->
+                    if (cause is kotlinx.coroutines.CancellationException) {
+                        viewModelScope.launch { onCancelled() }
+                    }
+                }
+            }
         }
     }
 
@@ -2249,6 +2291,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         sourceUri: Uri,
         destUri: Uri,
         format: com.pdfchemy.app.logic.OfficeFormat,
+        powerPointEditableText: Boolean = false,
         onComplete: (Boolean) -> Unit
     ) {
         tryAdmitOperation(onReject = { onComplete(false) }) {
@@ -2258,7 +2301,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val result = when (format) {
                 com.pdfchemy.app.logic.OfficeFormat.WORD -> com.pdfchemy.app.logic.OfficeExportEngine.exportToWord(context, sourceUri, destUri)
                 com.pdfchemy.app.logic.OfficeFormat.EXCEL -> com.pdfchemy.app.logic.OfficeExportEngine.exportToExcel(context, sourceUri, destUri)
-                com.pdfchemy.app.logic.OfficeFormat.POWERPOINT -> com.pdfchemy.app.logic.OfficeExportEngine.exportToPowerPoint(context, sourceUri, destUri)
+                com.pdfchemy.app.logic.OfficeFormat.POWERPOINT -> com.pdfchemy.app.logic.OfficeExportEngine.exportToPowerPoint(
+                    context, sourceUri, destUri, editableText = powerPointEditableText
+                )
             }
             withContext(Dispatchers.Main) {
                 result.onSuccess { report ->

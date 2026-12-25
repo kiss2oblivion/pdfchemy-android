@@ -9,20 +9,21 @@ import java.io.Closeable
 internal sealed interface ReflowOcrState {
     object Idle : ReflowOcrState
     data class Processing(val uri: Uri) : ReflowOcrState
-    data class Ready(val uri: Uri, val text: String) : ReflowOcrState
+    data class Ready(val uri: Uri, val sections: List<ReflowSection>) : ReflowOcrState
     data class Empty(val uri: Uri) : ReflowOcrState
     data class Failed(val uri: Uri) : ReflowOcrState
 }
 
 /** Owns OCR results/errors across source replacement, cancellation and composable disposal. */
-internal class ReflowOcrCoordinator(private val extract: suspend (Uri) -> Result<String>) : Closeable {
+internal class ReflowOcrCoordinator(private val extract: suspend (Uri) -> Result<List<ReflowSection>>) : Closeable {
     private val requests = LatestRequest()
     private val mutableState = MutableStateFlow<ReflowOcrState>(ReflowOcrState.Idle)
     val state = mutableState.asStateFlow()
     private var job: Job? = null
     private var closed = false
 
-    fun request(scope: CoroutineScope, uri: Uri) {
+    fun request(scope: CoroutineScope, uri: Uri, missingPages: Set<Int>) {
+        if (missingPages.isEmpty()) return
         val (next, previous) = synchronized(this) {
             if (closed) return
             val ticket = requests.begin()
@@ -33,7 +34,12 @@ internal class ReflowOcrCoordinator(private val extract: suspend (Uri) -> Result
                     val result = extract(uri)
                     currentCoroutineContext().ensureActive()
                     publish(ticket, result.fold(
-                        onSuccess = { if (it.isBlank()) ReflowOcrState.Empty(uri) else ReflowOcrState.Ready(uri, it) },
+                        onSuccess = { sections ->
+                            val recovered = sections.filter { section ->
+                                section.pageNumber in missingPages && section.paragraphs.any(String::isNotBlank)
+                            }
+                            if (recovered.isEmpty()) ReflowOcrState.Empty(uri) else ReflowOcrState.Ready(uri, recovered)
+                        },
                         onFailure = { if (it is CancellationException) throw it; ReflowOcrState.Failed(uri) }
                     ))
                 } catch (cancelled: CancellationException) {

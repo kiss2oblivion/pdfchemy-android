@@ -103,18 +103,14 @@ object PdfRedactionEngineWorker {
                     }
                 }
             } else {
-                var startIndex = 0
-                val target = query.lowercase()
-                val source = line.lowercase()
-                while (startIndex < source.length) {
-                    val foundIndex = source.indexOf(target, startIndex)
-                    if (foundIndex == -1) break
-                    val endIndex = foundIndex + target.length
-                    if (foundIndex in 0 until charToPosition.size && endIndex <= charToPosition.size) {
-                        val matchedPositions = (foundIndex until endIndex).map { charToPosition[it] }.distinct()
-                        addMatch(currentPage, matchedPositions)
-                    }
-                    startIndex = foundIndex + 1
+                if (query.isEmpty()) return
+                var start = 0
+                while (start < line.length) {
+                    // Glyph positions use UTF-16 offsets in the original line.
+                    val found = line.indexOf(query, startIndex = start, ignoreCase = true)
+                    if (found < 0) break
+                    addMatch(currentPage, charToPosition.subList(found, found + query.length).distinct())
+                    start = found + 1
                 }
             }
         }

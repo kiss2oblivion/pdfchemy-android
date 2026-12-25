@@ -20,6 +20,7 @@ import kotlin.math.roundToLong
 import com.pdfchemy.app.jail.capabilityInput as FileInputStream
 import com.pdfchemy.app.jail.boundedFileOutput as FileOutputStream
 import java.io.OutputStream
+import java.io.OutputStreamWriter
 import java.nio.charset.StandardCharsets
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -37,10 +38,10 @@ object OfficeExportEngineWorker {
                 }
                 
                 pageCount = doc!!.numberOfPages
-                val textByPage = PdfTextExtractorWorker.extractAllPagesText(doc!!)
+                val pages = PdfOfficeText.extract(checkNotNull(doc))
                 
                 FileOutputStream(targetFd.fileDescriptor).use { out ->
-                    totalParagraphs = writeDocxArchive(out, textByPage)
+                    totalParagraphs = writeDocxArchive(out, pages)
                 }
             } finally {
                 try { doc?.close() } catch (_: Exception) {}
@@ -69,11 +70,14 @@ object OfficeExportEngineWorker {
                 }
                 
                 pageCount = doc!!.numberOfPages
-                val allPagesText = PdfTextExtractorWorker.extractAllPagesText(doc!!)
-                val pagesRows = allPagesText.map { parsePageToTableRows(it) }
-                
+                require(pageCount in 1..SecurityLimits.MAX_OUTPUT_FILES) { "Excel page count limit exceeded" }
+                val document = checkNotNull(doc)
+                val pages = (1..pageCount).asSequence().map { page ->
+                    val cells = PdfTableExtractorWorker.extractPageCells(document, page)
+                    PdfSpreadsheetRows.align(cells)
+                }
                 FileOutputStream(targetFd.fileDescriptor).use { out ->
-                    totalCells = writeXlsxArchive(out, pagesRows)
+                    totalCells = writeXlsxArchive(out, pages)
                 }
             } finally {
                 try { doc?.close() } catch (_: Exception) {}
@@ -91,22 +95,36 @@ object OfficeExportEngineWorker {
         }
     }
 
-    private data class PresentationPage(val width: Double, val height: Double)
+    private data class PresentationPage(
+        val width: Double,
+        val height: Double,
+        val lines: List<PdfOfficeText.Line> = emptyList()
+    )
 
-    fun exportToPowerPoint(context: Context, sourceFd: ParcelFileDescriptor, targetFd: ParcelFileDescriptor, rendererBinder: android.os.IBinder? = null): String {
+    fun exportToPowerPoint(
+        context: Context,
+        sourceFd: ParcelFileDescriptor,
+        targetFd: ParcelFileDescriptor,
+        rendererBinder: android.os.IBinder? = null,
+        editableText: Boolean = false
+    ): String {
         return try {
             checkNotNull(rendererBinder) { "PowerPoint export requires the isolated renderer" }
             val pages = FileInputStream(sourceFd.fileDescriptor).use { input ->
                 PDDocument.load(input, com.pdfchemy.app.jail.JailMemory.settings()).use { document ->
                     require(document.numberOfPages in 1..SecurityLimits.MAX_PAGE_COUNT) { "No readable pages or page quota exceeded" }
-                    document.pages.map { page ->
+                    val editablePages = if (editableText) PdfOfficeText.extract(document) else emptyList()
+                    document.pages.mapIndexed { index, page ->
                         val box = page.cropBox
                         val rotation = ((page.rotation % 360) + 360) % 360
                         require(rotation in listOf(0, 90, 180, 270)) { "Invalid page rotation" }
                         val width = box.width.toDouble(); val height = box.height.toDouble()
                         require(width.isFinite() && height.isFinite() && width > 0 && height > 0) { "Invalid page dimensions" }
-                        if (rotation == 90 || rotation == 270) PresentationPage(height, width)
-                        else PresentationPage(width, height)
+                        val lines = editablePages.getOrNull(index)?.lines.orEmpty().filter {
+                            it.left.isFinite() && it.baseline.isFinite() && it.right.isFinite()
+                        }
+                        if (rotation == 90 || rotation == 270) PresentationPage(height, width, lines)
+                        else PresentationPage(width, height, lines)
                     }
                 }
             }
@@ -210,7 +228,7 @@ object OfficeExportEngineWorker {
     // Word (.docx) OpenXML Archive Builder
     // =========================================================================
 
-    private fun writeDocxArchive(outputStream: OutputStream, textByPage: List<String>): Int {
+    private fun writeDocxArchive(outputStream: OutputStream, pages: List<PdfOfficeText.Page>): Int {
         val zip = ZipOutputStream(outputStream)
         var totalParagraphs = 0
 
@@ -258,74 +276,74 @@ object OfficeExportEngineWorker {
             </w:rPr>
         </w:rPrDefault>
     </w:docDefaults>
+    <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
+    <w:style w:type="paragraph" w:styleId="Heading1">
+        <w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>
+        <w:pPr><w:keepNext/><w:outlineLvl w:val="0"/></w:pPr>
+    </w:style>
 </w:styles>"""
         zip.write(stylesXml.toByteArray(StandardCharsets.UTF_8))
         zip.closeEntry()
 
         // 5. word/document.xml
         zip.putNextEntry(ZipEntry("word/document.xml"))
-        val docSb = StringBuilder()
-        docSb.append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
-<w:body>""")
-
-        for ((pageIdx, pageText) in textByPage.withIndex()) {
-            val lines = pageText.lines()
-            for (line in lines) {
-                val cleanLine = escapeXml(line.trim())
-                if (cleanLine.isNotEmpty()) {
-                    totalParagraphs++
-                    docSb.append("<w:p><w:r><w:t xml:space=\"preserve\">")
-                    docSb.append(cleanLine)
-                    docSb.append("</w:t></w:r></w:p>")
+        val writer = OutputStreamWriter(zip, StandardCharsets.UTF_8)
+        writer.write("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>""")
+        val bodySize = PdfOfficeText.bodySize(pages)
+        for ((index, page) in pages.withIndex()) {
+            val paragraphs = PdfOfficeText.paragraphs(page, bodySize)
+            val hasNextPage = index < pages.lastIndex
+            for ((paragraphIndex, paragraph) in paragraphs.withIndex()) {
+                totalParagraphs++
+                writer.write("<w:p>")
+                val endsSection = hasNextPage && paragraphIndex == paragraphs.lastIndex
+                if (paragraph.heading || endsSection) {
+                    writer.write("<w:pPr>")
+                    if (paragraph.heading) writer.write("""<w:pStyle w:val="Heading1"/>""")
+                    if (endsSection) writer.write(wordSection(page))
+                    writer.write("</w:pPr>")
                 }
+                for (run in paragraph.runs) {
+                    val style = run.style
+                    writer.write("<w:r><w:rPr>")
+                    if (style.bold) writer.write("<w:b/>")
+                    if (style.italic) writer.write("<w:i/>")
+                    writer.write("""<w:sz w:val="${style.size}"/><w:szCs w:val="${style.size}"/></w:rPr>""")
+                    writer.write("""<w:t xml:space="preserve">${escapeXml(run.text)}</w:t></w:r>""")
+                }
+                writer.write("</w:p>")
             }
-            if (pageIdx < textByPage.size - 1) {
-                // Page break
-                docSb.append("<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>")
+            if (hasNextPage && paragraphs.isEmpty()) {
+                writer.write("<w:p><w:pPr>${wordSection(page)}</w:pPr></w:p>")
             }
         }
-
-        docSb.append("""<w:sectPr>
-    <w:pgSz w:w="12240" w:h="15840"/>
-    <w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/>
-</w:sectPr>
-</w:body></w:document>""")
-
-        zip.write(docSb.toString().toByteArray(StandardCharsets.UTF_8))
+        writer.write(wordSection(pages.last()))
+        writer.write("</w:body></w:document>")
+        writer.flush()
         zip.closeEntry()
 
         zip.finish()
         return totalParagraphs
     }
 
+    private fun wordSection(page: PdfOfficeText.Page): String {
+        // Word's maximum page dimension is 22 inches. Smaller PDF pages retain their paper size.
+        val width = (page.width.takeIf { it.isFinite() && it > 0f } ?: 612f) * 20
+        val height = (page.height.takeIf { it.isFinite() && it > 0f } ?: 792f) * 20
+        val scale = minOf(1f, 31680f / maxOf(width, height))
+        val pageWidth = (width * scale).toInt().coerceAtLeast(144)
+        val pageHeight = (height * scale).toInt().coerceAtLeast(144)
+        val margin = minOf(720, minOf(pageWidth, pageHeight) / 6)
+        val orientation = if (pageWidth > pageHeight) "landscape" else "portrait"
+        return """<w:sectPr><w:type w:val="nextPage"/><w:pgSz w:w="$pageWidth" w:h="$pageHeight" w:orient="$orientation"/><w:pgMar w:top="$margin" w:right="$margin" w:bottom="$margin" w:left="$margin" w:header="0" w:footer="0" w:gutter="0"/></w:sectPr>"""
+    }
+
     // =========================================================================
     // Excel (.xlsx) OpenXML Archive Builder
     // =========================================================================
 
-    private fun parsePageToTableRows(text: String): List<List<String>> {
-        val rows = mutableListOf<List<String>>()
-        val lines = text.lines()
-        for (line in lines) {
-            val trimmed = line.trim()
-            if (trimmed.isEmpty()) continue
-
-            // Split by tab or multiple spaces (>= 2 spaces indicating columns) or commas
-            val tokens = if (trimmed.contains("\t")) {
-                trimmed.split("\t")
-            } else if (trimmed.contains(Regex("\\s{2,}"))) {
-                trimmed.split(Regex("\\s{2,}"))
-            } else if (trimmed.contains(",") && trimmed.split(",").size >= 3) {
-                trimmed.split(",")
-            } else {
-                listOf(trimmed)
-            }
-            rows.add(tokens.map { it.trim() })
-        }
-        return rows
-    }
-
-    private fun writeXlsxArchive(outputStream: OutputStream, pagesRows: List<List<List<String>>>): Int {
+    private fun writeXlsxArchive(outputStream: OutputStream, pagesRows: Sequence<List<List<String>>>): Int {
         val zip = ZipOutputStream(outputStream)
         var totalCells = 0
 
@@ -363,8 +381,15 @@ object OfficeExportEngineWorker {
 
         // 4. xl/styles.xml
         zip.putNextEntry(ZipEntry("xl/styles.xml"))
+        val decimalFormats = (1..PdfSpreadsheetRows.MAX_DECIMAL_PLACES).joinToString("") { scale ->
+            """<numFmt numFmtId="${163 + scale}" formatCode="0.${"0".repeat(scale)}"/>"""
+        }
+        val decimalStyles = (1..PdfSpreadsheetRows.MAX_DECIMAL_PLACES).joinToString("") { scale ->
+            """<xf numFmtId="${163 + scale}" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>"""
+        }
         val stylesXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+    <numFmts count="${PdfSpreadsheetRows.MAX_DECIMAL_PLACES}">$decimalFormats</numFmts>
     <fonts count="1">
         <font><sz val="11"/><name val="Calibri"/></font>
     </fonts>
@@ -375,9 +400,12 @@ object OfficeExportEngineWorker {
     <borders count="1">
         <border><left/><right/><top/><bottom/></border>
     </borders>
-    <cellXfs count="1">
-        <xf fontId="0" fillId="0" borderId="0"/>
+    <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+    <cellXfs count="${PdfSpreadsheetRows.MAX_DECIMAL_PLACES + 1}">
+        <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+        $decimalStyles
     </cellXfs>
+    <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>"""
         zip.write(stylesXml.toByteArray(StandardCharsets.UTF_8))
         zip.closeEntry()
@@ -395,45 +423,39 @@ object OfficeExportEngineWorker {
 
         // 6. xl/worksheets/sheet1.xml
         zip.putNextEntry(ZipEntry("xl/worksheets/sheet1.xml"))
-        val sheetSb = StringBuilder()
-        sheetSb.append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-<sheetData>""")
+        val sheet = OutputStreamWriter(zip, Charsets.UTF_8)
+        sheet.write("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>""")
 
         var rowIndex = 1
+        var extractedBytes = 0
         for (pageRows in pagesRows) {
-            for (rowTokens in pageRows) {
-                if (rowTokens.isEmpty()) continue
-                sheetSb.append("<row r=\"$rowIndex\">")
-                for ((colIdx, token) in rowTokens.withIndex()) {
-                    val colLetter = getColumnLetter(colIdx)
-                    val cellRef = "$colLetter$rowIndex"
-                    val isNumber = token.toDoubleOrNull() != null
-                    if (isNumber) {
-                        sheetSb.append("<c r=\"$cellRef\" t=\"n\"><v>$token</v></c>")
+            for (row in pageRows) {
+                require(rowIndex <= 1_048_576) { "Excel row limit exceeded" }
+                sheet.write("<row r=\"$rowIndex\">")
+                for ((column, value) in row.withIndex()) {
+                    if (value.isEmpty()) continue
+                    require(value.length <= 32_767) { "Excel cell text limit exceeded" }
+                    extractedBytes += value.toByteArray(Charsets.UTF_8).size
+                    require(extractedBytes <= SecurityLimits.MAX_TEXT_BYTES) { "Excel text limit exceeded" }
+                    val cell = "${getColumnLetter(column)}$rowIndex"
+                    val scale = PdfSpreadsheetRows.numberScale(value)
+                    if (scale != null) {
+                        sheet.write("<c r=\"$cell\" t=\"n\" s=\"$scale\"><v>$value</v></c>")
                     } else {
-                        val sanitized = if (token.isNotEmpty()) {
-                            val trimmed = token.trimStart(' ', '\t', '\r', '\n')
-                            val firstChar = token[0]
-                            val isTrigger = firstChar == '=' || firstChar == '+' || firstChar == '-' || firstChar == '@' ||
-                                    firstChar == '\t' || firstChar == '\r' || firstChar == '\u0000' ||
-                                    (trimmed.isNotEmpty() && (trimmed[0] == '=' || trimmed[0] == '+' || trimmed[0] == '-' || trimmed[0] == '@'))
-                            if (isTrigger) "'$token" else token
-                        } else token
-                        val cleanText = escapeXml(sanitized)
-                        sheetSb.append("<c r=\"$cellRef\" t=\"inlineStr\"><is><t>$cleanText</t></is></c>")
+                        val text = escapeXml(PdfSpreadsheetRows.escapeLiteralCellText(value))
+                        sheet.write("<c r=\"$cell\" t=\"inlineStr\"><is><t xml:space=\"preserve\">$text</t></is></c>")
                     }
                     totalCells++
                 }
-                sheetSb.append("</row>")
+                sheet.write("</row>")
                 rowIndex++
             }
-            // Blank spacer row between pages
             rowIndex++
         }
 
-        sheetSb.append("""</sheetData></worksheet>""")
-        zip.write(sheetSb.toString().toByteArray(StandardCharsets.UTF_8))
+        sheet.write("</sheetData></worksheet>")
+        sheet.flush()
         zip.closeEntry()
 
         zip.finish()
@@ -500,17 +522,64 @@ object OfficeExportEngineWorker {
         for ((index, page) in pages.withIndex()) {
             currentCoroutineContext().ensureActive()
             val number = index + 1
-            zip.putNextEntry(ZipEntry("ppt/media/image$number.jpeg"))
-            imageBytes += image(index, page, zip, SecurityLimits.MAX_OUTPUT_BYTES - imageBytes)
-            zip.closeEntry()
-            rels("ppt/slides/_rels/slide$number.xml.rels", rel("rIdImage", "image", "../media/image$number.jpeg") + rel("rIdLayout", "slideLayout", "../slideLayouts/slideLayout1.xml"))
             val scale = minOf(slideWidth / page.width, slideHeight / page.height)
             val width = (page.width * scale).roundToLong().coerceIn(1L, slideWidth)
             val height = (page.height * scale).roundToLong().coerceIn(1L, slideHeight)
-            val x = (slideWidth - width) / 2; val y = (slideHeight - height) / 2
-            xml("ppt/slides/slide$number.xml", """<p:sld xmlns:a="$a" xmlns:r="$r" xmlns:p="$p"><p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></p:bgPr></p:bg><p:spTree>$group<p:pic><p:nvPicPr><p:cNvPr id="2" name="PDF page $number"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rIdImage"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="$x" y="$y"/><a:ext cx="$width" cy="$height"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic></p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>""")
+            val x = (slideWidth - width) / 2
+            val y = (slideHeight - height) / 2
+            val layout = rel("rIdLayout", "slideLayout", "../slideLayouts/slideLayout1.xml")
+            val imageShape = if (page.lines.isEmpty()) {
+                zip.putNextEntry(ZipEntry("ppt/media/image$number.jpeg"))
+                imageBytes += image(index, page, zip, SecurityLimits.MAX_OUTPUT_BYTES - imageBytes)
+                zip.closeEntry()
+                val imageRel = rel("rIdImage", "image", "../media/image$number.jpeg")
+                rels("ppt/slides/_rels/slide$number.xml.rels", imageRel + layout)
+                """<p:pic><p:nvPicPr><p:cNvPr id="2" name="PDF page $number"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rIdImage"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="$x" y="$y"/><a:ext cx="$width" cy="$height"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"""
+            } else {
+                rels("ppt/slides/_rels/slide$number.xml.rels", layout)
+                null
+            }
+            zip.putNextEntry(ZipEntry("ppt/slides/slide$number.xml"))
+            val writer = OutputStreamWriter(zip, StandardCharsets.UTF_8)
+            writer.write("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p:sld xmlns:a="$a" xmlns:r="$r" xmlns:p="$p"><p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></p:bgPr></p:bg><p:spTree>$group""")
+            if (imageShape != null) writer.write(imageShape)
+            for ((lineIndex, line) in page.lines.withIndex()) {
+                currentCoroutineContext().ensureActive()
+                writeSlideTextBox(writer, line, lineIndex + 2, scale, x, y, width, height)
+            }
+            writer.write("</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>")
+            writer.flush()
+            zip.closeEntry()
         }
         zip.finish()
+    }
+
+    private fun writeSlideTextBox(
+        writer: OutputStreamWriter,
+        line: PdfOfficeText.Line,
+        id: Int,
+        scale: Double,
+        pageX: Long,
+        pageY: Long,
+        pageWidth: Long,
+        pageHeight: Long
+    ) {
+        val left = (line.left * scale).roundToLong().coerceIn(0, pageWidth - 1)
+        val top = ((line.baseline - line.points) * scale).roundToLong().coerceIn(0, pageHeight - 1)
+        val width = ((line.right - line.left + line.points / 2) * scale).roundToLong()
+            .coerceIn(1, pageWidth - left)
+        val height = (line.points * scale * 1.25).roundToLong().coerceIn(1, pageHeight - top)
+        writer.write("""<p:sp><p:nvSpPr><p:cNvPr id="$id" name="Text ${id - 1}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>""")
+        writer.write("""<p:spPr><a:xfrm><a:off x="${pageX + left}" y="${pageY + top}"/><a:ext cx="$width" cy="$height"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>""")
+        writer.write("""<p:txBody><a:bodyPr wrap="none" lIns="0" tIns="0" rIns="0" bIns="0"/><a:lstStyle/><a:p>""")
+        for (run in line.runs) {
+            val size = (run.style.size * 50 * scale / 12700).roundToLong().coerceIn(100, 40000)
+            val bold = if (run.style.bold) 1 else 0
+            val italic = if (run.style.italic) 1 else 0
+            writer.write("""<a:r><a:rPr sz="$size" b="$bold" i="$italic"/><a:t>${escapeXml(run.text)}</a:t></a:r>""")
+        }
+        writer.write("</a:p></p:txBody></p:sp>")
     }
 
     private val INVALID_XML_CONTROL_CHARS = Regex("[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]")

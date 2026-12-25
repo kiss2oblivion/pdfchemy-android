@@ -2,6 +2,7 @@ package com.pdfchemy.app.ui
 
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 
+import com.pdfchemy.app.utils.DocumentStager
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
@@ -83,6 +84,7 @@ import kotlinx.coroutines.launch
 fun PdfEditorScreen(
     viewModel: MainViewModel,
     initialPdfUri: Uri? = null,
+    initialPageIndex: Int? = null,
     onBack: () -> Unit
 ) {
     SecureScreenContent()
@@ -100,24 +102,32 @@ fun PdfEditorScreen(
         }
         true
     }
-    var selectedPdfUri by remember { mutableStateOf<Uri?>(viewModel.editorUri ?: effectiveInitialPdfUri) }
-    var documentId by remember { mutableStateOf("") }
+    var requestedUri by remember(effectiveInitialPdfUri) { mutableStateOf(viewModel.editorUri ?: effectiveInitialPdfUri) }
+    var entryPage by androidx.compose.runtime.saveable.rememberSaveable(effectiveInitialPdfUri, initialPageIndex) {
+        mutableStateOf(initialPageIndex)
+    }
+    var reloadTrigger by remember { mutableIntStateOf(0) }
+    var selectedPdfUri by remember(requestedUri, reloadTrigger) { mutableStateOf<Uri?>(null) }
+    var documentId by remember(requestedUri, reloadTrigger) { mutableStateOf("") }
     val rememberPosition by viewModel.isRememberPositionEnabled.collectAsState()
-    var totalPages by remember { mutableIntStateOf(0) }
-    var currentPageIndex by remember { mutableIntStateOf(viewModel.editorPage) }
-    var currentPageBitmap by remember { mutableStateOf<Bitmap?>(null) }
-    var secondaryPageBitmap by remember { mutableStateOf<Bitmap?>(null) }
-    var isRenderingPage by remember { mutableStateOf(effectiveInitialPdfUri != null || viewModel.editorUri != null) }
-    var documentLoading by remember { mutableStateOf(effectiveInitialPdfUri != null || viewModel.editorUri != null) }
-    var loadFailed by remember { mutableStateOf(false) }
+    var totalPages by remember(requestedUri, reloadTrigger) { mutableIntStateOf(0) }
+    var currentPageIndex by remember(requestedUri, reloadTrigger) { mutableIntStateOf(viewModel.editorPage) }
+    var currentPageBitmap by remember(requestedUri, reloadTrigger) { mutableStateOf<Bitmap?>(null) }
+    var secondaryPageBitmap by remember(requestedUri, reloadTrigger) { mutableStateOf<Bitmap?>(null) }
+    var isRenderingPage by remember(requestedUri, reloadTrigger) { mutableStateOf(requestedUri != null) }
+    var documentLoading by remember(requestedUri, reloadTrigger) { mutableStateOf(requestedUri != null) }
+    var loadFailed by remember(requestedUri, reloadTrigger) { mutableStateOf(false) }
 
     var pendingInput by remember { mutableStateOf<Uri?>(null) }
     var pendingTextPage by remember { mutableIntStateOf(0) }
-    SideEffect { viewModel.editorUri = selectedPdfUri; viewModel.editorPage = currentPageIndex }
+    SideEffect { viewModel.editorUri = requestedUri; viewModel.editorPage = currentPageIndex }
     fun changeInput(uri: Uri) {
         session.clear(); sessionTick++
         viewModel.editorSourceUri = uri
-        selectedPdfUri = uri; currentPageIndex = 0; loadFailed = false; documentLoading = true
+        selectedPdfUri = null
+        viewModel.editorPage = 0
+        requestedUri = uri
+        reloadTrigger++
     }
     var showUnsavedDialog by remember { mutableStateOf(false) }
     var leaveAfterSave by remember { mutableStateOf(false) }
@@ -141,13 +151,10 @@ fun PdfEditorScreen(
     var forceTabletopMode by remember { mutableStateOf(false) }
     val isTabletopMode = postureInfo.isTabletop || forceTabletopMode
 
-    val currentLeftBmp by rememberUpdatedState(currentPageBitmap)
-    val currentRightBmp by rememberUpdatedState(secondaryPageBitmap)
-
-    DisposableEffect(Unit) {
+    DisposableEffect(requestedUri, reloadTrigger) {
         onDispose {
-            currentLeftBmp?.let { if (!it.isRecycled) it.recycle() }
-            currentRightBmp?.let { if (!it.isRecycled) it.recycle() }
+            currentPageBitmap?.let { if (!it.isRecycled) it.recycle() }
+            secondaryPageBitmap?.let { if (!it.isRecycled) it.recycle() }
         }
     }
 
@@ -183,7 +190,6 @@ fun PdfEditorScreen(
     var showVanguardEncryptedDialog by remember { mutableStateOf(false) }
     var isVanguardScanning by remember { mutableStateOf(false) }
     var vanguardScanningFileName by remember { mutableStateOf<String?>(null) }
-    var reloadTrigger by remember { mutableIntStateOf(0) }
 
     if (showVanguardBlockedDialog) {
         AlertDialog(
@@ -317,98 +323,66 @@ fun PdfEditorScreen(
         fileName = vanguardScanningFileName
     )
 
-    var activeSessionLease by remember { mutableStateOf<java.io.Closeable?>(null) }
-    val stagingTransferOwner = remember {
-        com.pdfchemy.app.utils.ResourceTransferOwner<com.pdfchemy.app.utils.DocumentStager.StagedLease> { uncommitted ->
-            uncommitted.discard(selectedPdfUri)
-        }
-    }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            stagingTransferOwner.close()
-            activeSessionLease?.close()
-            activeSessionLease = null
-            selectedPdfUri?.let { uri ->
-                if (viewModel.continuityDocumentUri.value != uri) {
-                    com.pdfchemy.app.utils.DocumentStager.release(uri)
-                }
-            }
-        }
-    }
-
-    // Load initial PDF bounds / page count
-    LaunchedEffect(selectedPdfUri, reloadTrigger) {
-        documentLoading = selectedPdfUri != null
+    LaunchedEffect(requestedUri, reloadTrigger) {
+        val originalUri = requestedUri ?: return@LaunchedEffect
+        val requestVersion = reloadTrigger
+        documentLoading = true
         guardDocumentLoad(onFailure = {
-            loadFailed = true
-            documentLoading = false
-            totalPages = 0
-            isVanguardScanning = false
+            if (requestVersion == reloadTrigger) {
+                loadFailed = true
+                documentLoading = false
+                isRenderingPage = false
+            }
         }) {
-            selectedPdfUri?.let { originalUri ->
-                val stagedLease = com.pdfchemy.app.utils.DocumentStager.stageDocumentCancellationSafe(
-                    context = context,
-                    sourceUri = originalUri,
-                    transferOwner = stagingTransferOwner
-                )
-                val staged = stagedLease.document
-                val uri = staged.uri
-                val newLease = stagedLease.lease
-                val oldLease = activeSessionLease
-                val oldUri = selectedPdfUri
-                activeSessionLease = newLease
-                oldLease?.close()
-                if (oldUri != null && oldUri != uri && oldUri != originalUri && viewModel.continuityDocumentUri.value != oldUri) {
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        com.pdfchemy.app.utils.DocumentStager.release(oldUri)
-                    }
-                }
-                if (uri != originalUri) { selectedPdfUri = uri; return@LaunchedEffect }
-                documentId = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    com.pdfchemy.app.utils.DocumentIdentity.getOrMigrateDocumentId(context, viewModel.editorSourceUri ?: uri, staged)
-                }
-                if (rememberPosition) currentPageIndex = com.pdfchemy.app.utils.DocumentIdentity.getSavedEditorPage(context, documentId, currentPageIndex)
+            val snapshot = DocumentStager.stageDocumentCancellationSafe(context, originalUri)
+            val uri = snapshot.document.uri
+            try {
                 if (isVanguardEnabled) {
                     isVanguardScanning = true
                     vanguardScanningFileName = com.pdfchemy.app.utils.FileUtils.getFileName(context, uri)
-                    try {
-                        val threat = com.pdfchemy.app.logic.PdfSanitizerEngine.checkVanguardThreat(context, uri)
-                        when (threat) {
-                            is com.pdfchemy.app.logic.VanguardThreatResult.Clean -> {
-                                totalPages = PdfEditor.getPageCount(context, uri)
-                                currentPageIndex = currentPageIndex.coerceIn(0, (totalPages - 1).coerceAtLeast(0))
-                            }
-                            is com.pdfchemy.app.logic.VanguardThreatResult.EncryptedCannotVerify -> {
-                                showVanguardEncryptedDialog = true
-                                selectedPdfUri = null
-                                totalPages = 0
-                            }
-                            is com.pdfchemy.app.logic.VanguardThreatResult.ExecutableThreat -> {
-                                showVanguardBlockedDialog = true
-                                selectedPdfUri = null
-                                totalPages = 0
-                            }
-                            is com.pdfchemy.app.logic.VanguardThreatResult.ParseFailed -> {
-                                showVanguardDamagedDialog = true
-                                selectedPdfUri = null
-                                totalPages = 0
-                            }
-                        }
+                    val threat = try {
+                        com.pdfchemy.app.logic.PdfSanitizerEngine.checkVanguardThreat(context, uri)
                     } finally {
                         isVanguardScanning = false
                         vanguardScanningFileName = null
                     }
-                } else {
-                    totalPages = PdfEditor.getPageCount(context, uri)
-                    currentPageIndex = currentPageIndex.coerceIn(0, (totalPages - 1).coerceAtLeast(0))
+                    if (requestVersion != reloadTrigger) return@guardDocumentLoad
+                    when (threat) {
+                        is com.pdfchemy.app.logic.VanguardThreatResult.Clean -> Unit
+                        is com.pdfchemy.app.logic.VanguardThreatResult.EncryptedCannotVerify -> showVanguardEncryptedDialog = true
+                        is com.pdfchemy.app.logic.VanguardThreatResult.ExecutableThreat -> showVanguardBlockedDialog = true
+                        is com.pdfchemy.app.logic.VanguardThreatResult.ParseFailed -> showVanguardDamagedDialog = true
+                    }
+                    if (threat !is com.pdfchemy.app.logic.VanguardThreatResult.Clean) {
+                        documentLoading = false
+                        isRenderingPage = false
+                        return@guardDocumentLoad
+                    }
                 }
+                val count = PdfEditor.getPageCount(context, uri)
+                require(count > 0)
+                val id = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    com.pdfchemy.app.utils.DocumentIdentity.getOrMigrateDocumentId(context, originalUri, snapshot.document)
+                }
+                if (requestVersion != reloadTrigger) return@guardDocumentLoad
+                val requestedPage = entryPage
+                entryPage = null
+                val page = if (requestedPage != null) {
+                    requestedPage
+                } else if (rememberPosition) {
+                    com.pdfchemy.app.utils.DocumentIdentity.getSavedEditorPage(context, id, currentPageIndex)
+                } else currentPageIndex
+                currentPageIndex = page.coerceIn(0, count - 1)
+                documentId = id
+                totalPages = count
+                selectedPdfUri = uri
+                documentLoading = false
+                kotlinx.coroutines.awaitCancellation()
+            } finally {
+                snapshot.discard(originalUri)
             }
         }
-
     }
-
-    LaunchedEffect(totalPages) { if (totalPages > 0) documentLoading = false }
 
     LaunchedEffect(currentPageIndex, documentLoading, rememberPosition) {
         if (!documentLoading && totalPages > 0 && rememberPosition && documentId.isNotEmpty()) {
@@ -456,7 +430,7 @@ fun PdfEditorScreen(
     ) { uri ->
         if (uri != null) {
             if (session.isDirty) { pendingInput = uri; leaveAfterSave = false; showUnsavedDialog = true }
-            else { changeInput(uri); reloadTrigger++ }
+            else changeInput(uri)
         }
     }
 

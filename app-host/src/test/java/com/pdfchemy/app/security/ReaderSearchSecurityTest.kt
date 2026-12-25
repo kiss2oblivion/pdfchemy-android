@@ -32,6 +32,22 @@ class ReaderSearchSecurityTest {
     }
 
     @Test
+    fun restoredSearchSelectsPreviouslyActiveMatch() = runTest {
+        val coordinator = ReaderSearchCoordinator()
+        val jumps = mutableListOf<Int>()
+        coordinator.submitSearch(
+            scope = this,
+            searchQuery = "needle",
+            initialMatchIndex = 1,
+            searcher = { listOf(sampleMatch(3), sampleMatch(5)) },
+            onScrollToMatch = { jumps.add(it) }
+        )
+        advanceUntilIdle()
+        assertEquals(1, coordinator.currentMatchIndex)
+        assertEquals(listOf(5), jumps)
+    }
+
+    @Test
     fun testClearInvalidatesGenerationAndRejectsDelayedResults() = runTest {
         val coordinator = ReaderSearchCoordinator()
         val deferred = CompletableDeferred<List<TextMatchOccurrence>>()
@@ -221,6 +237,27 @@ class ReaderSearchSecurityTest {
         assertNotNull("Error from active search must be reported", errorReported)
         assertTrue(errorReported is IOException)
         assertFalse(coordinator.isSearching)
+    }
+
+    @Test
+    fun testDirectSelectionKeepsSamePageMatchesDistinct() = runTest {
+        val coordinator = ReaderSearchCoordinator()
+        val matches = listOf(sampleMatch(2, "first"), sampleMatch(2, "second"), sampleMatch(7, "third"))
+        coordinator.submitSearch(
+            scope = this,
+            searchQuery = "match",
+            searcher = { matches },
+            onScrollToMatch = {}
+        )
+        advanceUntilIdle()
+
+        var selectedPage = -1
+        assertTrue(coordinator.selectMatch(1) { selectedPage = it })
+        assertEquals(2, selectedPage)
+        assertEquals(1, coordinator.currentMatchIndex)
+        assertEquals("second", coordinator.currentMatch?.matchedText)
+        assertFalse(coordinator.selectMatch(matches.size) { error("Invalid selection navigated") })
+        assertEquals(1, coordinator.currentMatchIndex)
     }
 
     @Test

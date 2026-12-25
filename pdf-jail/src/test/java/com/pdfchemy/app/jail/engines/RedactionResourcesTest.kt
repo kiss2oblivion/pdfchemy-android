@@ -25,6 +25,25 @@ import java.io.ByteArrayOutputStream
 class RedactionResourcesTest {
     @Before fun initialize() { PDFBoxResourceLoader.init(ApplicationProvider.getApplicationContext<Context>()) }
 
+    @Test fun literalSearchReturnsOriginalGlyphBounds() {
+        PDDocument().use { doc ->
+            val page = PDPage().also(doc::addPage)
+            val font = PDFBoxResourceLoader.getStream("com/tom_roush/pdfbox/resources/ttf/LiberationSans-Regular.ttf")
+                .use { com.tom_roush.pdfbox.pdmodel.font.PDType0Font.load(doc, it) }
+            PDPageContentStream(doc, page).use { stream ->
+                stream.beginText()
+                stream.setFont(font, 14f)
+                stream.newLineAtOffset(40f, 400f)
+                stream.showText("\u0130zmir: Ana, ANA")
+                stream.endText()
+            }
+            val literal = PdfRedactionEngineWorker.searchDocumentTargets(doc, "ana", false)
+            val reference = PdfRedactionEngineWorker.searchDocumentTargets(doc, "Ana|ANA", true)
+            assertEquals(2, reference.size)
+            assertEquals(reference.map { it.toString() }, literal.map { it.toString() })
+        }
+    }
+
     private fun secretForm(doc: PDDocument, secret: String): PDFormXObject = PDFormXObject(doc).apply {
         resources = PDResources()
         bBox = PDRectangle(200f, 100f)

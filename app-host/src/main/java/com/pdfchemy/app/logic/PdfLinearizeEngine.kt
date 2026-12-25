@@ -14,7 +14,8 @@ data class LinearizeStatus(
     val isLinearized: Boolean,
     val fileSizeOriginal: Long,
     val pageCount: Int,
-    val verificationStatus: String = "NOT_VERIFIED"
+    val verificationStatus: String = "NOT_VERIFIED",
+    val headerStatus: String = "NO_HEADER"
 )
 
 object PdfLinearizeEngine {
@@ -22,7 +23,7 @@ object PdfLinearizeEngine {
         try {
             val contract = PdfGateway.executeEngineTyped<LinearizeCheckContract>(context, "LINEARIZE_CHECK", pdfUri, null, "{}")
             Result.success(LinearizeStatus(false, FileUtils.getFileSize(context, pdfUri),
-                contract.pageCount, contract.verificationStatus))
+                contract.pageCount, contract.verificationStatus, contract.headerStatus))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

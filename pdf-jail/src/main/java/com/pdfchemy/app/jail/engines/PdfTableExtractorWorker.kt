@@ -5,6 +5,7 @@ import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import com.tom_roush.pdfbox.text.TextPosition
 import org.json.JSONObject
+import com.pdfchemy.app.security.SecurityLimits
 import com.pdfchemy.app.jail.capabilityInput as FileInputStream
 import com.pdfchemy.app.jail.boundedFileOutput as FileOutputStream
 import java.io.OutputStreamWriter
@@ -116,7 +117,12 @@ object PdfTableExtractorWorker {
         return Pair(sb.toString(), allRows.size)
     }
 
-    private fun extractPageRows(doc: PDDocument, pageNumber1Based: Int): List<List<String>> {
+    internal data class SpatialCell(val text: String, val left: Float, val right: Float)
+
+    private fun extractPageRows(doc: PDDocument, pageNumber1Based: Int): List<List<String>> =
+        extractPageCells(doc, pageNumber1Based).map { row -> row.map(SpatialCell::text) }
+
+    internal fun extractPageCells(doc: PDDocument, pageNumber1Based: Int): List<List<SpatialCell>> {
         val allWords = mutableListOf<SpatialWord>()
         val currentWordChars = StringBuilder()
         var wordStartX = 0f
@@ -124,6 +130,7 @@ object PdfTableExtractorWorker {
         var wordEndX = 0f
         var wordMaxHeight = 0f
         var inWord = false
+        var extractedChars = 0
 
         fun flushWord() {
             if (inWord && currentWordChars.isNotEmpty()) {
@@ -147,6 +154,8 @@ object PdfTableExtractorWorker {
         val stripper = object : PDFTextStripper() {
             override fun processTextPosition(text: TextPosition) {
                 val str = text.unicode
+                require(str.length <= SecurityLimits.MAX_TEXT_BYTES - extractedChars) { "Extracted table text exceeds the page limit" }
+                extractedChars += str.length
                 val isSpace = str.isBlank()
 
                 if (isSpace) {
@@ -181,7 +190,6 @@ object PdfTableExtractorWorker {
                         inWord = true
                     }
                 }
-                super.processTextPosition(text)
             }
         }
         stripper.startPage = pageNumber1Based
@@ -217,32 +225,27 @@ object PdfTableExtractorWorker {
         }
 
         val columnGapThreshold = 14.0f
-        val csvRows = mutableListOf<List<String>>()
+        val rows = mutableListOf<List<SpatialCell>>()
 
         for (line in lines) {
-            val cells = mutableListOf<String>()
-            val currentCellText = StringBuilder()
-            var lastRight = -1f
-
-            for (w in line) {
-                if (lastRight >= 0f && (w.x - lastRight) > columnGapThreshold) {
-                    cells.add(currentCellText.toString().trim())
-                    currentCellText.clear()
-                } else if (lastRight >= 0f && (w.x - lastRight) > 2.0f) {
-                    currentCellText.append(" ")
+            val cells = mutableListOf<SpatialCell>()
+            val text = StringBuilder()
+            var left = line.first().x
+            var right = left
+            for (word in line) {
+                if (text.isNotEmpty() && word.x - right > columnGapThreshold) {
+                    cells.add(SpatialCell(text.toString().trim(), left, right))
+                    text.clear()
+                    left = word.x
+                } else if (text.isNotEmpty() && word.x - right > 2.0f) {
+                    text.append(" ")
                 }
-                currentCellText.append(w.text)
-                lastRight = w.x + w.width
+                text.append(word.text)
+                right = word.x + word.width
             }
-            if (currentCellText.isNotEmpty()) {
-                cells.add(currentCellText.toString().trim())
-            }
-
-            if (cells.isNotEmpty() && cells.any { it.isNotBlank() }) {
-                csvRows.add(cells)
-            }
+            if (text.isNotEmpty()) cells.add(SpatialCell(text.toString().trim(), left, right))
+            if (cells.isNotEmpty()) rows.add(cells)
         }
-
-        return csvRows
+        return rows
     }
 }

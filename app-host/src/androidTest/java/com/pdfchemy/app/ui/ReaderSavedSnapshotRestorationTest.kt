@@ -3,12 +3,17 @@ package com.pdfchemy.app.ui
 import android.app.Application
 import android.content.Context
 import android.net.Uri
+import android.os.Build
+import android.view.View
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
@@ -38,6 +43,7 @@ class ReaderSavedSnapshotRestorationTest {
         var liveUri: Uri? = null
         val visible = mutableStateOf(true)
         val restoration = StateRestorationTester(compose)
+        lateinit var readerView: View
         fun waitForReader() {
             val inaccessible = app.getString(R.string.vanguard_provider_error_title)
             compose.waitUntil(30_000) {
@@ -45,8 +51,24 @@ class ReaderSavedSnapshotRestorationTest {
                     compose.onAllNodesWithText(inaccessible).fetchSemanticsNodes().isNotEmpty()
             }
             compose.onNodeWithText(inaccessible).assertDoesNotExist()
-            compose.onNodeWithContentDescription("Page 1").assertIsDisplayed()
-            compose.onNodeWithContentDescription(app.getString(R.string.reader_action_search)).assertIsDisplayed()
+            val firstPage = compose.onNodeWithContentDescription("Page 1").assertIsDisplayed()
+            val pageBounds = firstPage.fetchSemanticsNode().boundsInRoot
+            val viewport = compose.onRoot().fetchSemanticsNode().boundsInRoot
+            assertEquals("Immersive page uses the viewport width", viewport.width, pageBounds.width, 1f)
+            assertEquals("First page starts at the top of the viewport", viewport.top, pageBounds.top, 1f)
+            val indicator = app.getString(R.string.reader_page_indicator, 1, 1)
+            compose.onNodeWithContentDescription(indicator).assertIsDisplayed()
+            compose.onNodeWithContentDescription(app.getString(R.string.reader_action_search)).assertDoesNotExist()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                compose.waitUntil(10_000) {
+                    compose.runOnIdle {
+                        ViewCompat.getRootWindowInsets(readerView)?.let { insets ->
+                            !insets.isVisible(WindowInsetsCompat.Type.statusBars()) &&
+                                !insets.isVisible(WindowInsetsCompat.Type.navigationBars())
+                        } == true
+                    }
+                }
+            }
         }
         try {
             compose.runOnUiThread {
@@ -58,6 +80,8 @@ class ReaderSavedSnapshotRestorationTest {
                     // Use the production navigation saver and actual Reader. Enter
                     // directly with the recovered request, as a restored route does;
                     // a new incoming intent would pre-stage it in MainApp first.
+                    val view = LocalView.current
+                    SideEffect { readerView = view }
                     val saver = remember(model) { readerAwareScreenSaver(model) }
                     val route by rememberSaveable(stateSaver = saver) {
                         mutableStateOf<Screen>(Screen.PdfReader(requestedUri))

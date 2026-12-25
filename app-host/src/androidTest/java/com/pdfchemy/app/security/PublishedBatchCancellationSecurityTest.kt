@@ -18,6 +18,7 @@ import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -105,6 +106,63 @@ class PublishedBatchCancellationSecurityTest {
             assertArrayEquals(existingBytes, read(existing))
         } finally {
             resolver.call(control, "release", null, null)
+            withContext(Dispatchers.Main) { vm.cancelOperation(app); store.clear() }
+            inputs.forEach { it.delete() }
+        }
+    }
+
+    @Test(timeout = 120000)
+    fun destinationFailureContinuesBatchAndRetryOnlyRecreatesFailedItem() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val resolver = app.contentResolver
+        val authority = "com.pdfchemy.app.security.batchfixture"
+        val control = Uri.parse("content://$authority")
+        val tree = DocumentsContract.buildTreeDocumentUri(authority, "root")
+        val config = android.os.Bundle().apply { putString("failCreationFor", "retry_me") }
+        resolver.call(control, "configure", null, config)
+        resolver.call(control, "release", null, null)
+        val inputs = listOf("first_", "retry_me_", "last_").map { File.createTempFile(it, ".pdf", app.cacheDir) }
+        val store = ViewModelStore()
+        val vm = withContext(Dispatchers.Main) { MainViewModel(app).also { store.put("batch", it) } }
+        suspend fun awaitResults(): MainViewModel.UiState.CompressionBatchComplete = withTimeout(30000) {
+            val state = vm.uiState.first { it is MainViewModel.UiState.CompressionBatchComplete || it is MainViewModel.UiState.Error }
+            check(state is MainViewModel.UiState.CompressionBatchComplete) { "Batch failed: $state" }
+            state
+        }
+        try {
+            PDFBoxResourceLoader.init(app)
+            for (file in inputs) {
+                PDDocument().use { doc ->
+                    val page = PDPage().also(doc::addPage)
+                    PDPageContentStream(doc, page).use { stream ->
+                        stream.beginText()
+                        stream.setFont(PDType1Font.HELVETICA, 12f)
+                        stream.newLineAtOffset(30f, 700f)
+                        stream.showText("Batch recovery")
+                        stream.endText()
+                    }
+                    doc.save(file)
+                }
+            }
+            withContext(Dispatchers.Main) {
+                @Suppress("UNCHECKED_CAST")
+                val selection = MainViewModel::class.java.getDeclaredField("_selectedFiles").apply { isAccessible = true }
+                    .get(vm) as MutableStateFlow<List<MainViewModel.SelectedFile>>
+                selection.value = inputs.map { MainViewModel.SelectedFile(Uri.fromFile(it), it.name, it.length()) }
+                vm.compressBatch(app, tree)
+            }
+            val first = awaitResults()
+            assertEquals(2, first.outputUris.size)
+            assertEquals(com.pdfchemy.app.R.string.batch_result_create_failed, first.files[1].errorMessage)
+            assertNotNull(first.files[2].output)
+            resolver.call(control, "allowCreation", null, null)
+            withContext(Dispatchers.Main) { vm.retryFailedCompression(app) }
+            val retried = awaitResults()
+            assertEquals(3, retried.outputUris.size)
+            assertEquals(first.files[0].output, retried.files[0].output)
+            assertEquals(first.files[2].output, retried.files[2].output)
+            assertEquals(3, resolver.call(control, "status", null, null)?.getInt("createdCount"))
+        } finally {
             withContext(Dispatchers.Main) { vm.cancelOperation(app); store.clear() }
             inputs.forEach { it.delete() }
         }

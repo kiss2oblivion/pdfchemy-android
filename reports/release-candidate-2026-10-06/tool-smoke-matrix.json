@@ -243,6 +243,15 @@
     "verification": "MANUAL NOT RUN; existing automated tests cover subsets only"
   },
   {
+    "screen": "SavedScans",
+    "input": "at least one completed private scan and History disabled",
+    "operation": "open Saved scans from Create and scan tools, then select the saved PDF",
+    "output": "original PDF opens in Reader; no generated copy during browsing",
+    "open_share": "Reader opens the private scan and offers its normal share actions",
+    "cancel": "Back returns from Reader to Saved scans and from Saved scans to Create",
+    "verification": "SavedScansDeviceTest covers discovery with History disabled and opening in Reader"
+  },
+  {
     "screen": "EbookConverter",
     "input": "PDF, EPUB, CBZ",
     "operation": "PDF->EPUB, EPUB->PDF, PDF->CBZ, CBZ->PDF",

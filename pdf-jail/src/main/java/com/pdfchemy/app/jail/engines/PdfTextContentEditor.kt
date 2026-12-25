@@ -87,6 +87,7 @@ internal class PdfTextContentEditor(
     private var operatorDepth = 0
     private var activeGlyph: Glyph? = null
     private var pageIndex = -1
+    private var displayPage: PDPage? = null
     private var operationCount = 0
     private val painter by lazy { PdfReplacementText(editingDocument) }
 
@@ -111,6 +112,7 @@ internal class PdfTextContentEditor(
     override fun processPage(page: PDPage) {
         checkpoint()
         pageIndex = (currentPageNo - 1).coerceAtLeast(0)
+        displayPage = page.takeIf { replacement == null }
         positions.clear(); line.clear(); pageGlyphs.clear(); duplicateColumns.clear(); placements.clear()
         activeForms.clear(); markedContent.clear(); operationCount = 0
         val root = Invocation(page, page.resources)
@@ -133,6 +135,7 @@ internal class PdfTextContentEditor(
 
         }
         invocation = null
+        displayPage = null
     }
 
     override fun processOperator(operator: Operator, operands: MutableList<COSBase>?) {
@@ -306,6 +309,53 @@ internal class PdfTextContentEditor(
     override fun writeParagraphEnd() { flushLine() }
     override fun writePageEnd() { flushLine() }
 
+    private fun displayBounds(glyphs: List<Glyph>): RectF? {
+        val page = displayPage ?: return null
+        val crop = page.cropBox
+        if (crop.width <= 0f || crop.height <= 0f) return null
+        val rotation = page.rotation
+        var left = Float.POSITIVE_INFINITY
+        var top = Float.POSITIVE_INFINITY
+        var right = Float.NEGATIVE_INFINITY
+        var bottom = Float.NEGATIVE_INFINITY
+
+        for (glyph in glyphs) {
+            val position = glyph.position ?: continue
+            val matrix = glyph.matrix
+            val crossScale = if (glyph.vertical) matrix.scalingFactorX else matrix.scalingFactorY
+            if (crossScale <= 0f || !crossScale.isFinite()) continue
+            val height = position.heightDir.coerceAtLeast(1f) / crossScale
+            for (advance in listOf(0f, glyph.advance)) {
+                // Glyph positions are baselines. Include the ascender area and a little below it.
+                for (cross in listOf(-0.2f * height, height)) {
+                    val point = if (glyph.vertical) {
+                        matrix.transformPoint(cross, advance)
+                    } else {
+                        matrix.transformPoint(advance, cross)
+                    }
+                    val x = (point.x - crop.lowerLeftX) / crop.width
+                    val y = (point.y - crop.lowerLeftY) / crop.height
+                    if (!x.isFinite() || !y.isFinite()) continue
+                    val (displayX, displayY) = when (rotation) {
+                        90 -> y to x
+                        180 -> (1f - x) to y
+                        270 -> (1f - y) to (1f - x)
+                        else -> x to (1f - y)
+                    }
+                    left = minOf(left, displayX)
+                    top = minOf(top, displayY)
+                    right = maxOf(right, displayX)
+                    bottom = maxOf(bottom, displayY)
+                }
+            }
+        }
+        left = left.coerceIn(0f, 1f)
+        top = top.coerceIn(0f, 1f)
+        right = right.coerceIn(0f, 1f)
+        bottom = bottom.coerceIn(0f, 1f)
+        return if (left < right && top < bottom) RectF(left, top, right, bottom) else null
+    }
+
     private fun flushLine() {
         if (line.isEmpty()) return
         val text = line.joinToString("") { it.value.toString() }
@@ -324,7 +374,8 @@ internal class PdfTextContentEditor(
             val height = p.maxOf { it.heightDir }.coerceAtLeast(1f)
             val occurrence = TextMatchOccurrence(pageIndex, text.substring(found, end),
                 text.substring((found - 20).coerceAtLeast(0), (end + 20).coerceAtMost(text.length)),
-                RectF(left, top, right, top + height), p.map { it.fontSizeInPt }.average().toFloat())
+                RectF(left, top, right, top + height), p.map { it.fontSizeInPt }.average().toFloat(),
+                displayBounds(glyphs))
             totalMatches = Math.addExact(totalMatches, 1)
             affectedPages.add(pageIndex)
             if (replacement == null) {

@@ -17,6 +17,7 @@ import androidx.compose.material.icons.rounded.*
 import androidx.compose.material.icons.automirrored.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,7 +46,8 @@ fun OfficeExportScreen(
     val context = LocalContext.current
     val continuityUri by viewModel.continuityDocumentUri.collectAsState()
     var selectedUri by remember { mutableStateOf<Uri?>(continuityUri) }
-    var selectedFormat by remember { mutableStateOf(initialFormat) }
+    var selectedFormat by rememberSaveable { mutableStateOf(initialFormat) }
+    var powerPointEditableText by rememberSaveable { mutableStateOf(false) }
     var fileName by remember {
         mutableStateOf(continuityUri?.let { FileUtils.getFileName(context, it) ?: "document.pdf" } ?: "")
     }
@@ -63,7 +65,8 @@ fun OfficeExportScreen(
                 context = context,
                 sourceUri = selectedUri!!,
                 destUri = destUri,
-                format = selectedFormat
+                format = selectedFormat,
+                powerPointEditableText = powerPointEditableText
             ) {
                 isProcessing = false
             }
@@ -237,6 +240,28 @@ fun OfficeExportScreen(
                 }
             }
 
+            if (selectedFormat == OfficeFormat.POWERPOINT) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = !powerPointEditableText,
+                        onClick = { powerPointEditableText = false },
+                        label = { Text(stringResource(R.string.pptx_page_images)) },
+                        modifier = Modifier.weight(1f),
+                        enabled = !isProcessing
+                    )
+                    FilterChip(
+                        selected = powerPointEditableText,
+                        onClick = { powerPointEditableText = true },
+                        label = { Text(stringResource(R.string.pptx_editable_text)) },
+                        modifier = Modifier.weight(1f),
+                        enabled = !isProcessing
+                    )
+                }
+            }
+
             // Format Info Card
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -253,7 +278,9 @@ fun OfficeExportScreen(
                         text = when (selectedFormat) {
                             OfficeFormat.WORD -> stringResource(R.string.info_word_export)
                             OfficeFormat.EXCEL -> stringResource(R.string.info_excel_export)
-                            OfficeFormat.POWERPOINT -> stringResource(R.string.info_pptx_export)
+                            OfficeFormat.POWERPOINT -> stringResource(
+                                if (powerPointEditableText) R.string.info_pptx_editable_text else R.string.info_pptx_export
+                            )
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant

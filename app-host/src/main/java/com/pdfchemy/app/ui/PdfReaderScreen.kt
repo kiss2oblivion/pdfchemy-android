@@ -6,12 +6,15 @@ import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.net.Uri
+import android.view.View
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
@@ -19,11 +22,14 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -36,25 +42,38 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.edit
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.pdfchemy.app.R
 import com.pdfchemy.app.Screen
 import com.pdfchemy.app.logic.BoundedPageBitmapCache
@@ -67,11 +86,15 @@ import com.pdfchemy.app.logic.ReaderControlsUiState
 import com.pdfchemy.app.logic.ReaderPageKey
 import com.pdfchemy.app.logic.ReaderRenderGate
 import com.pdfchemy.app.logic.ReaderZoomCalculator
+import com.pdfchemy.app.logic.TextMatchOccurrence
 import com.pdfchemy.app.logic.VanguardThreatResult
 import com.pdfchemy.app.sandbox.NativeRendererCoordinator
+import com.pdfchemy.app.utils.DocumentIdentity
 import com.pdfchemy.app.utils.DocumentStager
 import com.pdfchemy.app.utils.FileUtils
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -133,7 +156,7 @@ fun PdfReaderScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 private fun PdfReaderDocument(
     viewModel: MainViewModel,
@@ -144,6 +167,10 @@ private fun PdfReaderDocument(
     SecureScreenContent()
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val readerPrefs = remember(context) {
+        context.getSharedPreferences("shrinkpdf_settings", Context.MODE_PRIVATE)
+    }
 
     var selectedPdfUri by remember(initialUri) { mutableStateOf<Uri?>(initialUri) }
     var activeSessionLease by remember { mutableStateOf<java.io.Closeable?>(null) }
@@ -160,9 +187,25 @@ private fun PdfReaderDocument(
     var scale by remember { mutableFloatStateOf(1f) }
     var offsetX by remember { mutableFloatStateOf(0f) }
     var offsetY by remember { mutableFloatStateOf(0f) }
-    var fitPage by rememberSaveable { mutableStateOf(false) }
+    var fitPage by rememberSaveable { mutableStateOf(readerPrefs.getBoolean("pdf_reader_fit_page", false)) }
     var activePointerCount by remember { mutableIntStateOf(1) }
     val listState = rememberLazyListState()
+    var selectedPage by remember { mutableStateOf<Int?>(null) }
+    val currentPage by remember(listState) {
+        derivedStateOf {
+            selectedPage?.takeIf { page -> listState.layoutInfo.visibleItemsInfo.any { it.index == page } }
+                ?: listState.firstVisibleItemIndex
+        }
+    }
+    LaunchedEffect(listState) {
+        listState.interactionSource.interactions.collect {
+            if (it is DragInteraction.Start) selectedPage = null
+        }
+    }
+    val jumpFeedback = remember { SnackbarHostState() }
+    var jumpFeedbackJob by remember { mutableStateOf<Job?>(null) }
+    var showTapHint by remember { mutableStateOf(false) }
+    var keepScreenAwake by remember { mutableStateOf(readerPrefs.getBoolean("pdf_reader_keep_awake", false)) }
     val bitmapCache = remember(initialUri, context) {
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         val (maxEntries, maxBytes) = BoundedPageBitmapCache.computeAdaptiveBudget(
@@ -189,12 +232,25 @@ private fun PdfReaderDocument(
         }
     }
 
+    val restoredSearch = remember(initialUri) {
+        viewModel.readerSearchSession?.takeIf { it.uri == initialUri }
+    }
+
     // Saveable Tap-to-Reveal & Overlay Controls state
-    var showControls by rememberSaveable { mutableStateOf(true) }
-    var isSearchMode by rememberSaveable { mutableStateOf(false) }
+    var showControls by rememberSaveable { mutableStateOf(restoredSearch != null) }
+    var isSearchMode by rememberSaveable { mutableStateOf(restoredSearch != null) }
     var showTocSheet by rememberSaveable { mutableStateOf(false) }
     var showCommandCentreSheet by rememberSaveable { mutableStateOf(false) }
     var showPageJumpDialog by rememberSaveable { mutableStateOf(false) }
+    var showThumbnails by rememberSaveable { mutableStateOf(false) }
+    var showSearchResults by remember { mutableStateOf(false) }
+    var savedPages by remember(documentId, totalPages) {
+        mutableStateOf(
+            if (documentId.isNotEmpty() && totalPages > 0) {
+                DocumentIdentity.getSavedBookmarks(context, documentId).filter { it in 0 until totalPages }.toSet()
+            } else emptySet()
+        )
+    }
 
     fun applyControlsState(next: ReaderControlsUiState) {
         showControls = next.showControls
@@ -212,11 +268,15 @@ private fun PdfReaderDocument(
 
     // Search and TOC state
     var bookmarks by remember { mutableStateOf<List<com.pdfchemy.app.logic.OutlineBookmark>>(emptyList()) }
-    var searchQuery by rememberSaveable { mutableStateOf("") }
-    var searchMatches by remember { mutableStateOf<List<com.pdfchemy.app.logic.TextMatchOccurrence>>(emptyList()) }
-    var currentMatchIndex by rememberSaveable { mutableIntStateOf(0) }
+    var pageLabels by remember(initialUri) { mutableStateOf<Map<Int, String>>(emptyMap()) }
+    var searchQuery by rememberSaveable { mutableStateOf(restoredSearch?.query.orEmpty()) }
+    var searchMatches by remember { mutableStateOf<List<TextMatchOccurrence>>(emptyList()) }
+    var currentMatchIndex by rememberSaveable { mutableIntStateOf(restoredSearch?.matchIndex ?: 0) }
+    var revealedMatch by remember { mutableStateOf<TextMatchOccurrence?>(null) }
+    var matchRevealGeneration by remember { mutableIntStateOf(0) }
     var isSearching by remember { mutableStateOf(false) }
-    var hasExecutedSearch by rememberSaveable { mutableStateOf(false) }
+    var hasExecutedSearch by remember { mutableStateOf(false) }
+    var hasSubmittedSearch by rememberSaveable { mutableStateOf(restoredSearch?.submitted == true) }
     var searchFailed by remember { mutableStateOf(false) }
     val searchCoordinator = remember {
         com.pdfchemy.app.logic.ReaderSearchCoordinator().also { it.onQueryChanged(searchQuery) }
@@ -226,7 +286,9 @@ private fun PdfReaderDocument(
             val completed = isSearching && !searchCoordinator.isSearching
             searchQuery = searchCoordinator.query
             searchMatches = searchCoordinator.matches
-            currentMatchIndex = searchCoordinator.currentMatchIndex
+            if (!searchCoordinator.isSearching || searchMatches.isNotEmpty()) {
+                currentMatchIndex = searchCoordinator.currentMatchIndex
+            }
             isSearching = searchCoordinator.isSearching
             if (completed && searchQuery.isNotBlank() && !searchFailed) hasExecutedSearch = true
         }
@@ -237,9 +299,10 @@ private fun PdfReaderDocument(
     }
 
     // Display Preferences
-    val systemInDark = androidx.compose.foundation.isSystemInDarkTheme()
-    var isHorizontalMode by remember { mutableStateOf(false) }
-    var isInvertColors by remember { mutableStateOf(systemInDark) }
+    var isHorizontalMode by rememberSaveable {
+        mutableStateOf(readerPrefs.getBoolean("pdf_reader_horizontal_scroll", false))
+    }
+    var isInvertColors by remember { mutableStateOf(false) }
 
     // Vanguard & Document Access state
     val isVanguardEnabled by viewModel.isVanguardEnabled.collectAsState()
@@ -256,11 +319,76 @@ private fun PdfReaderDocument(
         totalPages = totalPages
     )
 
+    suspend fun jumpToPage(targetPage: Int, match: TextMatchOccurrence? = null) {
+        if (targetPage !in 0 until totalPages) return
+        val previousPage = currentPage
+        val previousAnchor = listState.firstVisibleItemIndex
+        val previousOffset = listState.firstVisibleItemScrollOffset
+        if (targetPage == previousPage && match?.displayBounds == null) return
+        jumpFeedbackJob?.cancel()
+        if (targetPage != previousPage) listState.scrollToItem(targetPage)
+        selectedPage = targetPage
+        revealedMatch = match
+        if (match != null) matchRevealGeneration++
+        jumpFeedbackJob = coroutineScope.launch {
+            val result = jumpFeedback.showSnackbar(
+                message = context.getString(R.string.reader_jumped_to_page, targetPage + 1),
+                actionLabel = context.getString(R.string.reader_back_to_page, previousPage + 1),
+                duration = SnackbarDuration.Short
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                revealedMatch = null
+                listState.scrollToItem(previousAnchor, previousOffset)
+                selectedPage = previousPage
+            }
+        }
+    }
+
+    fun clearSearch() {
+        searchCoordinator.clear()
+        hasSubmittedSearch = false
+        hasExecutedSearch = false
+        searchFailed = false
+    }
+
+    fun submitSearch(initialMatch: Int = 0) {
+        val source = selectedPdfUri ?: return
+        val query = searchQuery
+        if (query.isBlank() || !actionsEnabled) return
+        keyboardController?.hide()
+        hasSubmittedSearch = true
+        hasExecutedSearch = false
+        searchFailed = false
+        searchCoordinator.submitSearch(
+            scope = coroutineScope,
+            searchQuery = query,
+            initialMatchIndex = initialMatch,
+            searcher = {
+                com.pdfchemy.app.logic.PdfFindAndReplaceEngine.findOccurrences(context, source, query).occurrences
+            },
+            onScrollToMatch = { jumpToPage(it, searchCoordinator.currentMatch) },
+            onError = {
+                searchFailed = true
+                viewModel.notifyError(context.getString(R.string.error_search_failed_retry))
+            }
+        )
+    }
+
+    LaunchedEffect(actionsEnabled) {
+        if (actionsEnabled && isSearchMode && hasSubmittedSearch && !isSearching && !hasExecutedSearch) {
+            submitSearch(currentMatchIndex)
+        }
+    }
+
     fun launchCommandAction(action: ReaderCommandAction) {
         if (!ReaderControlsUiState.canExecuteDocumentAction(isDocumentLoading || isRestoringPosition, isVanguardScanning, totalPages)) return
         applyControlsState(currentControlsState().onDismissCommandCentre())
-        viewModel.setContinuityUri(selectedPdfUri)
-        onNavigateToTool(ReaderCommandCentreCatalog.resolveScreen(action, selectedPdfUri))
+        val source = selectedPdfUri
+        viewModel.readerSearchSession = if (isSearchMode && source != null) {
+            MainViewModel.ReaderSearchSession(source, searchQuery, hasSubmittedSearch, currentMatchIndex)
+        } else null
+        viewModel.setContinuityUri(source)
+        onNavigateToTool(ReaderCommandCentreCatalog.resolveScreen(action, source, currentPage))
     }
 
     BackHandler {
@@ -269,7 +397,7 @@ private fun PdfReaderDocument(
         when (action) {
             ReaderBackAction.CLOSE_COMMAND_CENTRE,
             ReaderBackAction.CLOSE_TOC -> Unit
-            ReaderBackAction.CLOSE_SEARCH -> searchCoordinator.clear()
+            ReaderBackAction.CLOSE_SEARCH -> clearSearch()
             ReaderBackAction.RESET_ZOOM -> {
                 scale = 1f
                 offsetX = 0f
@@ -336,7 +464,11 @@ private fun PdfReaderDocument(
                     onVanguardScanningChanged = { isVanguardScanning = it },
                     checkVanguardThreat = { com.pdfchemy.app.logic.PdfSanitizerEngine.checkVanguardThreat(context, stagedUri) },
                     getPageCount = { PdfEditor.getPageCount(context, stagedUri) },
-                    extractOutline = { com.pdfchemy.app.logic.PdfOutlineReader.extractOutline(context, stagedUri) },
+                    extractOutline = {
+                        com.pdfchemy.app.logic.PdfOutlineReader.loadReflowDocument(
+                            context, stagedUri, includeSections = false
+                        ).also { pageLabels = it.pageLabels }.bookmarks
+                    },
                     onRecordHistory = { viewModel.recordReaderHistory(initialUri, fileName) }
                 )
                 showVanguardBlockedDialog = startupResult.showVanguardBlockedDialog
@@ -444,8 +576,38 @@ private fun PdfReaderDocument(
         return
     }
 
+    val documentReady = !isDocumentLoading && totalPages > 0 && selectedPdfUri != null
+    val immersive = !showControls && documentReady
+    LaunchedEffect(immersive) {
+        if (immersive && !readerPrefs.getBoolean("pdf_reader_controls_hint_seen", false)) {
+            showTapHint = true
+            readerPrefs.edit { putBoolean("pdf_reader_controls_hint_seen", true) }
+            try {
+                delay(3_500)
+            } finally {
+                showTapHint = false
+            }
+        }
+    }
+
+    val window = context.findActivity()?.window
+    if (window != null && immersive) {
+        DisposableEffect(window) {
+            val controller = WindowCompat.getInsetsController(window, window.decorView)
+            val previousBehavior = controller.systemBarsBehavior
+            val systemBars = WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.navigationBars()
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(systemBars)
+            onDispose {
+                controller.show(systemBars)
+                controller.systemBarsBehavior = previousBehavior
+            }
+        }
+    }
+
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val showNavigationInToolbar = configuration.screenWidthDp >= 400 || bookmarks.isNotEmpty()
     val stablePadding = remember(isLandscape) {
         ReaderControlsUiState.computeStableViewportPadding(isLandscape)
     }
@@ -462,6 +624,18 @@ private fun PdfReaderDocument(
             .fillMaxSize()
             .background(Color(0xFFE5E5E5)) // Neutral reading background
     ) {
+        if (keepScreenAwake && documentReady) {
+            // The attached view owns the request and releases it when this Reader leaves composition.
+            AndroidView(
+                factory = {
+                    View(it).apply {
+                        keepScreenOn = true
+                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    }
+                },
+                modifier = Modifier.size(0.dp)
+            )
+        }
         if (isDocumentLoading || totalPages == 0) {
             Box(
                 modifier = Modifier.fillMaxSize(),
@@ -524,6 +698,7 @@ private fun PdfReaderDocument(
                                         if (!ReaderZoomCalculator.isZoomed(result.scale)) -panChange.x else 0f
                                     } else result.verticalScrollDelta
                                     if (scrollDelta != 0f) {
+                                        selectedPage = null
                                         coroutineScope.launch {
                                             listState.scrollBy(scrollDelta)
                                         }
@@ -543,7 +718,7 @@ private fun PdfReaderDocument(
                     horizontal = isHorizontalMode,
                     state = listState,
                     userScrollEnabled = ReaderZoomCalculator.isNativeScrollEnabled(scale, activePointerCount),
-                    contentPadding = PaddingValues(
+                    contentPadding = if (immersive) PaddingValues(0.dp) else PaddingValues(
                         top = stablePadding.topDp.dp,
                         bottom = stablePadding.bottomDp.dp,
                         start = stablePadding.horizontalDp.dp,
@@ -568,6 +743,10 @@ private fun PdfReaderDocument(
                             bitmapCache = bitmapCache,
                             renderGate = renderGate,
                             invertColors = isInvertColors,
+                            activeMatch = revealedMatch?.takeIf {
+                                isSearchMode && it.pageIndex == index && it === searchMatches.getOrNull(currentMatchIndex)
+                            },
+                            matchRevealGeneration = if (revealedMatch?.pageIndex == index) matchRevealGeneration else 0,
                             modifier = if (isHorizontalMode) Modifier.fillParentMaxWidth() else Modifier.fillMaxWidth()
                         )
                     }
@@ -575,9 +754,31 @@ private fun PdfReaderDocument(
             }
         }
 
+        AnimatedVisibility(
+            visible = immersive && showTapHint,
+            modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(24.dp)
+        ) {
+            Surface(shape = RoundedCornerShape(20.dp), tonalElevation = 6.dp) {
+                Text(
+                    stringResource(R.string.reader_tap_to_show_controls),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                )
+            }
+        }
+
+        SnackbarHost(
+            hostState = jumpFeedback,
+            modifier = Modifier.align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = if (showControls) 120.dp else 80.dp, start = 12.dp, end = 12.dp)
+        )
+
         // Non-intrusive floating page badge when controls are hidden in reading mode
-        val currentPageOneBased = listState.firstVisibleItemIndex + 1
-        val fullPageIndicatorText = stringResource(R.string.reader_page_indicator, currentPageOneBased, totalPages)
+        val currentPageOneBased = currentPage + 1
+        val currentPageLabel = pageLabels[currentPage]
+        val fullPageIndicatorText = if (currentPageLabel != null) {
+            stringResource(R.string.reader_page_label_indicator, currentPageLabel, currentPageOneBased, totalPages)
+        } else stringResource(R.string.reader_page_indicator, currentPageOneBased, totalPages)
         AnimatedVisibility(
             visible = !showControls && !isDocumentLoading && totalPages > 0,
             enter = fadeIn(tween(180)),
@@ -596,13 +797,20 @@ private fun PdfReaderDocument(
                     .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                     .semantics(mergeDescendants = true) {
                         contentDescription = fullPageIndicatorText
-                        role = Role.Button
                     }
-                    .clickable { applyControlsState(currentControlsState().onCanvasTap()) }
+                    .combinedClickable(
+                        role = Role.Button,
+                        onClickLabel = stringResource(R.string.reader_show_controls),
+                        onLongClickLabel = stringResource(R.string.reader_go_to_page),
+                        onLongClick = if (actionsEnabled && totalPages > 1) {
+                            { showPageJumpDialog = true }
+                        } else null,
+                        onClick = { applyControlsState(currentControlsState().onCanvasTap()) }
+                    )
             ) {
                 Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                     Text(
-                        text = stringResource(R.string.reader_page_badge_compact, currentPageOneBased, totalPages),
+                        text = currentPageLabel ?: stringResource(R.string.reader_page_badge_compact, currentPageOneBased, totalPages),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -681,6 +889,7 @@ private fun PdfReaderDocument(
                     IconButton(
                         onClick = {
                             fitPage = !fitPage
+                            readerPrefs.edit { putBoolean("pdf_reader_fit_page", fitPage) }
                             scale = 1f
                             offsetX = 0f
                             offsetY = 0f
@@ -696,19 +905,19 @@ private fun PdfReaderDocument(
                     }
                     IconButton(
                         onClick = {
-                            if (isSearchMode) searchCoordinator.clear()
+                            if (isSearchMode) clearSearch()
                             applyControlsState(currentControlsState().onToggleSearch())
                         },
                         enabled = actionsEnabled
                     ) {
                         Icon(Icons.Rounded.Search, contentDescription = stringResource(R.string.reader_action_search))
                     }
-                    if (bookmarks.isNotEmpty()) {
+                    if (showNavigationInToolbar) {
                         IconButton(
                             onClick = { applyControlsState(currentControlsState().onOpenToc()) },
                             enabled = actionsEnabled
                         ) {
-                            Icon(Icons.Rounded.Menu, contentDescription = stringResource(R.string.reader_toc_title))
+                            Icon(Icons.Rounded.Bookmark, contentDescription = stringResource(R.string.reader_navigation_title))
                         }
                     }
                     var overflowExpanded by remember { mutableStateOf(false) }
@@ -716,13 +925,40 @@ private fun PdfReaderDocument(
                         Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.desc_more_options))
                     }
                     DropdownMenu(expanded = overflowExpanded, onDismissRequest = { overflowExpanded = false }) {
+                        if (!showNavigationInToolbar) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.reader_navigation_title)) },
+                                enabled = actionsEnabled,
+                                onClick = {
+                                    overflowExpanded = false
+                                    applyControlsState(currentControlsState().onOpenToc())
+                                }
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text(stringResource(if (isHorizontalMode) R.string.reader_vertical_scroll else R.string.reader_horizontal_scroll)) },
-                            onClick = { isHorizontalMode = !isHorizontalMode; overflowExpanded = false }
+                            onClick = {
+                                isHorizontalMode = !isHorizontalMode
+                                readerPrefs.edit { putBoolean("pdf_reader_horizontal_scroll", isHorizontalMode) }
+                                overflowExpanded = false
+                            }
                         )
                         DropdownMenuItem(
                             text = { Text(stringResource(if (isInvertColors) R.string.reader_normal_colors else R.string.reader_invert_colors)) },
                             onClick = { isInvertColors = !isInvertColors; overflowExpanded = false }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.reader_keep_screen_awake)) },
+                            trailingIcon = { Switch(checked = keepScreenAwake, onCheckedChange = null) },
+                            modifier = Modifier.semantics {
+                                role = Role.Switch
+                                toggleableState = if (keepScreenAwake) ToggleableState.On else ToggleableState.Off
+                            },
+                            onClick = {
+                                keepScreenAwake = !keepScreenAwake
+                                readerPrefs.edit { putBoolean("pdf_reader_keep_awake", keepScreenAwake) }
+                                overflowExpanded = false
+                            }
                         )
                     }
                     IconButton(
@@ -775,6 +1011,7 @@ private fun PdfReaderDocument(
                                 value = searchQuery,
                                 onValueChange = {
                                     searchCoordinator.onQueryChanged(it)
+                                    hasSubmittedSearch = false
                                     hasExecutedSearch = false
                                     searchFailed = false
                                 },
@@ -783,52 +1020,41 @@ private fun PdfReaderDocument(
                                 singleLine = true,
                                 trailingIcon = {
                                     if (searchQuery.isNotEmpty()) {
-                                        IconButton(onClick = {
-                                            searchCoordinator.clear()
-                                            hasExecutedSearch = false
-                                        }) {
-                                            Icon(
-                                                Icons.Rounded.Close,
-                                                contentDescription = stringResource(R.string.reader_action_clear_search)
-                                            )
+                                        Row {
+                                            IconButton(
+                                                onClick = { submitSearch() },
+                                                enabled = actionsEnabled && searchQuery.isNotBlank()
+                                            ) {
+                                                Icon(Icons.Rounded.Search, contentDescription = stringResource(R.string.reader_submit_search))
+                                            }
+                                            IconButton(onClick = ::clearSearch) {
+                                                Icon(
+                                                    Icons.Rounded.Close,
+                                                    contentDescription = stringResource(R.string.reader_action_clear_search)
+                                                )
+                                            }
                                         }
                                     }
                                 },
                                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
-                                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = {
-                                    val targetSearchUri = selectedPdfUri ?: initialUri
-                                    val submittedQuery = searchQuery
-                                    searchFailed = false
-                                    hasExecutedSearch = false
-                                    searchCoordinator.submitSearch(
-                                        scope = coroutineScope,
-                                        searchQuery = submittedQuery,
-                                        searcher = {
-                                            com.pdfchemy.app.logic.PdfFindAndReplaceEngine.findOccurrences(
-                                                context, targetSearchUri, submittedQuery
-                                            ).occurrences
-                                        },
-                                        onScrollToMatch = { listState.animateScrollToItem(it) },
-                                        onError = {
-                                            searchFailed = true
-                                            hasExecutedSearch = false
-                                            viewModel.notifyError(context.getString(R.string.error_search_failed_retry))
-                                        }
-                                    )
-                                })
+                                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { submitSearch() })
                             )
                             if (isSearching) {
                                 CircularProgressIndicator(modifier = Modifier.padding(start = 12.dp).size(24.dp))
                             } else if (searchMatches.isNotEmpty()) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        text = "${currentMatchIndex + 1}/${searchMatches.size}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        modifier = Modifier.padding(horizontal = 8.dp)
-                                    )
+                                    TextButton(onClick = { showSearchResults = true }) {
+                                        val resultsLabel = stringResource(R.string.reader_search_results)
+                                        Text(
+                                            text = "${currentMatchIndex + 1}/${searchMatches.size}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            modifier = Modifier.semantics { contentDescription = resultsLabel }
+                                        )
+                                    }
                                     IconButton(onClick = {
                                         searchCoordinator.previousMatch { page ->
-                                            coroutineScope.launch { listState.animateScrollToItem(page) }
+                                            val match = searchCoordinator.currentMatch
+                                            coroutineScope.launch { jumpToPage(page, match) }
                                         }
                                     }) {
                                         Icon(
@@ -838,7 +1064,8 @@ private fun PdfReaderDocument(
                                     }
                                     IconButton(onClick = {
                                         searchCoordinator.nextMatch { page ->
-                                            coroutineScope.launch { listState.animateScrollToItem(page) }
+                                            val match = searchCoordinator.currentMatch
+                                            coroutineScope.launch { jumpToPage(page, match) }
                                         }
                                     }) {
                                         Icon(
@@ -995,65 +1222,72 @@ private fun PdfReaderDocument(
             }
         }
 
-        if (showTocSheet && bookmarks.isNotEmpty()) {
-            ModalBottomSheet(
-                onDismissRequest = { applyControlsState(currentControlsState().onDismissToc()) }
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                ) {
-                    Text(
-                        text = stringResource(R.string.reader_toc_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(bottom = 12.dp)
-                    )
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 360.dp)
-                    ) {
-                        items(bookmarks) { bookmark ->
-                            ListItem(
-                                headlineContent = {
-                                    Text(
-                                        text = bookmark.title,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                },
-                                supportingContent = {
-                                    Text(stringResource(R.string.reader_page_content_desc, bookmark.pageNumber.coerceAtLeast(1)))
-                                },
-                                modifier = Modifier
-                                    .defaultMinSize(minHeight = 48.dp)
-                                    .clickable {
-                                        applyControlsState(currentControlsState().onDismissToc())
-                                        val targetPage = (bookmark.pageNumber - 1).coerceIn(0, (totalPages - 1).coerceAtLeast(0))
-                                        coroutineScope.launch {
-                                            listState.scrollToItem(targetPage)
-                                        }
-                                    }
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(16.dp))
+        if (showTocSheet && actionsEnabled) {
+            ReaderNavigationSheet(
+                savedPages = savedPages,
+                outline = bookmarks,
+                currentPage = currentPage,
+                canSavePage = actionsEnabled && documentId.isNotEmpty(),
+                onDismiss = { applyControlsState(currentControlsState().onDismissToc()) },
+                onToggleSavedPage = {
+                    val updated = if (currentPage in savedPages) savedPages - currentPage else savedPages + currentPage
+                    DocumentIdentity.saveBookmarks(context, documentId, updated)
+                    savedPages = updated
+                },
+                onSelectPage = { page ->
+                    applyControlsState(currentControlsState().onDismissToc())
+                    coroutineScope.launch { jumpToPage(page) }
                 }
-            }
+            )
+        }
+
+        val previewUri = selectedPdfUri
+        if (showThumbnails && actionsEnabled && previewUri != null && totalPages > 1) {
+            ReaderThumbnailSheet(
+                uri = previewUri,
+                pageCount = totalPages,
+                currentPage = currentPage,
+                onDismiss = { showThumbnails = false },
+                onEnterPageNumber = {
+                    showThumbnails = false
+                    showPageJumpDialog = true
+                },
+                onSelectPage = { page ->
+                    showThumbnails = false
+                    coroutineScope.launch { jumpToPage(page) }
+                }
+            )
+        }
+
+        if (showSearchResults && isSearchMode && searchMatches.isNotEmpty()) {
+            ReaderSearchResultsSheet(
+                matches = searchMatches,
+                selectedIndex = currentMatchIndex,
+                onDismiss = { showSearchResults = false },
+                onSelectMatch = { index ->
+                    showSearchResults = false
+                    searchCoordinator.selectMatch(index) { page ->
+                        val match = searchCoordinator.currentMatch
+                        coroutineScope.launch { jumpToPage(page, match) }
+                    }
+                }
+            )
         }
 
         if (showPageJumpDialog && totalPages > 1) {
             PageJumpDialog(
-                currentPageZeroBased = listState.firstVisibleItemIndex,
+                currentPageZeroBased = currentPage,
                 totalPages = totalPages,
+                pageLabels = pageLabels,
                 onDismiss = { showPageJumpDialog = false },
+                onBrowsePages = {
+                    showPageJumpDialog = false
+                    showThumbnails = true
+                },
                 onJumpToPage = { targetZeroBased ->
                     showPageJumpDialog = false
                     coroutineScope.launch {
-                        listState.scrollToItem(targetZeroBased.coerceIn(0, totalPages - 1))
+                        jumpToPage(targetZeroBased)
                     }
                 }
             )
@@ -1066,13 +1300,23 @@ internal fun PageJumpDialog(
     currentPageZeroBased: Int,
     totalPages: Int,
     onDismiss: () -> Unit,
+    onBrowsePages: (() -> Unit)? = null,
+    pageLabels: Map<Int, String> = emptyMap(),
     onJumpToPage: (Int) -> Unit
 ) {
     var pageInput by remember(currentPageZeroBased, totalPages) {
-        mutableStateOf((currentPageZeroBased + 1).coerceIn(1, totalPages).toString())
+        mutableStateOf(pageLabels[currentPageZeroBased] ?: (currentPageZeroBased + 1).coerceIn(1, totalPages).toString())
     }
-    val parsedPage = pageInput.trim().toIntOrNull()
-    val isValid = parsedPage != null && parsedPage in 1..totalPages
+    val input = pageInput.trim()
+    val matchingLabels = if (input.startsWith('#')) emptyList() else {
+        pageLabels.entries.filter { it.value.equals(input, ignoreCase = true) }
+    }
+    val parsedPage = when {
+        matchingLabels.size == 1 -> matchingLabels.first().key
+        matchingLabels.isNotEmpty() -> null
+        else -> input.removePrefix("#").toIntOrNull()?.takeIf { it in 1..totalPages }?.minus(1)
+    }
+    val isValid = parsedPage != null
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1088,26 +1332,33 @@ internal fun PageJumpDialog(
                 OutlinedTextField(
                     value = pageInput,
                     onValueChange = { next ->
-                        if (next.length <= 6 && next.all { it.isDigit() }) {
+                        if (pageLabels.isNotEmpty() && next.length <= 64 || next.length <= 6 && next.all { it.isDigit() }) {
                             pageInput = next
                         }
                     },
                     label = { Text("1 – $totalPages") },
+                    supportingText = if (pageLabels.isNotEmpty()) {
+                        { Text(stringResource(R.string.reader_page_label_jump_hint)) }
+                    } else null,
                     singleLine = true,
                     isError = pageInput.isNotBlank() && !isValid,
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+                        keyboardType = if (pageLabels.isNotEmpty()) androidx.compose.ui.text.input.KeyboardType.Text
+                            else androidx.compose.ui.text.input.KeyboardType.Number,
                         imeAction = androidx.compose.ui.text.input.ImeAction.Go
                     ),
                     keyboardActions = androidx.compose.foundation.text.KeyboardActions(
                         onGo = {
-                            if (isValid) {
-                                onJumpToPage(parsedPage - 1)
-                            }
+                            parsedPage?.let(onJumpToPage)
                         }
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (onBrowsePages != null) {
+                    TextButton(onClick = onBrowsePages) {
+                        Text(stringResource(R.string.reader_page_thumbnails))
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1139,9 +1390,7 @@ internal fun PageJumpDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    if (isValid) {
-                        onJumpToPage(parsedPage - 1)
-                    }
+                    parsedPage?.let(onJumpToPage)
                 },
                 enabled = isValid
             ) {
@@ -1215,6 +1464,7 @@ fun ContinuityToolButton(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PdfReaderPageItem(
     context: Context,
@@ -1224,7 +1474,9 @@ fun PdfReaderPageItem(
     bitmapCache: BoundedPageBitmapCache,
     renderGate: ReaderRenderGate,
     invertColors: Boolean = false,
-    modifier: Modifier = Modifier.fillMaxWidth()
+    modifier: Modifier = Modifier.fillMaxWidth(),
+    activeMatch: TextMatchOccurrence? = null,
+    matchRevealGeneration: Int = 0
 ) {
     val targetWidth = remember(context, fitPage) {
         val baseWidth = context.resources.displayMetrics.widthPixels.coerceAtLeast(360)
@@ -1308,12 +1560,52 @@ fun PdfReaderPageItem(
                     ))
                 )
             } else null
+            val contentScale = if (fitPage) ContentScale.Fit else ContentScale.FillWidth
+            val matchBounds = activeMatch?.displayBounds
+            val matchRequester = remember { BringIntoViewRequester() }
+            var imageSize by remember { mutableStateOf(IntSize.Zero) }
+            val highlight = remember(matchBounds, imageSize, activeBitmap, contentScale) {
+                if (matchBounds == null || imageSize == IntSize.Zero) {
+                    null
+                } else {
+                    val bitmapSize = Size(activeBitmap.width.toFloat(), activeBitmap.height.toFloat())
+                    val viewSize = Size(imageSize.width.toFloat(), imageSize.height.toFloat())
+                    val scale = contentScale.computeScaleFactor(bitmapSize, viewSize)
+                    val width = bitmapSize.width * scale.scaleX
+                    val height = bitmapSize.height * scale.scaleY
+                    val x = (viewSize.width - width) / 2
+                    val y = (viewSize.height - height) / 2
+                    Rect(
+                        x + matchBounds.left * width,
+                        y + matchBounds.top * height,
+                        x + matchBounds.right * width,
+                        y + matchBounds.bottom * height
+                    )
+                }
+            }
+            LaunchedEffect(activeMatch, matchRevealGeneration, highlight) {
+                if (highlight != null) matchRequester.bringIntoView(highlight)
+            }
             Image(
                 bitmap = activeBitmap.asImageBitmap(),
                 contentDescription = stringResource(R.string.reader_page_content_desc, pageIndex + 1),
                 colorFilter = colorFilter,
-                contentScale = if (fitPage) ContentScale.Fit else ContentScale.FillWidth,
+                contentScale = contentScale,
                 modifier = Modifier.fillMaxWidth()
+                    .bringIntoViewRequester(matchRequester)
+                    .onSizeChanged { imageSize = it }
+                    .drawWithContent {
+                        drawContent()
+                        if (highlight != null) {
+                            drawRect(Color(0x66FFB300), highlight.topLeft, highlight.size)
+                            drawRect(
+                                Color(0xFFAD6800),
+                                highlight.topLeft,
+                                highlight.size,
+                                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx())
+                            )
+                        }
+                    }
             )
         } else if (renderFailed) {
             Column(

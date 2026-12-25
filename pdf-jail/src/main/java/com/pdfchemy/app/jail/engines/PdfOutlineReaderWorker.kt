@@ -2,8 +2,10 @@ package com.pdfchemy.app.jail.engines
 
 import android.content.Context
 import android.os.ParcelFileDescriptor
+import com.pdfchemy.app.logic.OcrLanguage
 import com.tom_roush.pdfbox.cos.COSDictionary
 import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineItem
 import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineNode
 import org.json.JSONArray
 import org.json.JSONObject
@@ -18,12 +20,15 @@ object PdfOutlineReaderWorker {
     fun readOutline(context: Context, sourceFd: ParcelFileDescriptor, destFd: ParcelFileDescriptor?, paramsJson: String): String {
         val params = JSONObject(paramsJson)
         val isEpub = params.optBoolean("isEpub", false)
+        val includeSections = params.optBoolean("includeSections", true)
+        val ocrMissingText = params.optBoolean("ocrMissingText", false)
 
         val sections = JSONArray()
+        val labels = JSONObject()
         var totalPages = 0
         var scannedOnly = false
         val resultArr = if (isEpub) {
-            val chapters = extractEpubChapters(context, sourceFd)
+            val chapters = if (includeSections) extractEpubChapters(context, sourceFd) else emptyList()
             val arr = JSONArray()
             for (chapter in chapters) {
                 val chapObj = JSONObject()
@@ -41,22 +46,26 @@ object PdfOutlineReaderWorker {
             try {
                 document = FileInputStream(sourceFd.fileDescriptor).use { PDDocument.load(it, com.pdfchemy.app.jail.JailMemory.settings()) }
                 val outline = document.documentCatalog.documentOutline
-                val pageIndexMap = buildPageIndexMap(document)
-                val visitedNodes = mutableSetOf<Int>()
                 val arr = JSONArray()
                 if (outline != null) {
-                    val nodes = parseOutlineNode(document, outline, pageIndexMap, visitedNodes, 0)
-                    for (node in nodes) {
-                        arr.put(node)
-                    }
+                    appendBookmarks(document, outline, arr)
                 }
-                val textPages = PdfTextExtractorWorker.extractAllPagesText(document)
                 totalPages = document.numberOfPages
-                scannedOnly = textPages.all { it.isBlank() }
-                textPages.forEachIndexed { index, text ->
-                    val paragraphs = JSONArray()
-                    text.split(Regex("\\n\\s*\\n")).map(String::trim).filter(String::isNotEmpty).forEach(paragraphs::put)
-                    sections.put(JSONObject().put("pageNumber", index + 1).put("title", JSONObject.NULL).put("paragraphs", paragraphs))
+                if (!includeSections) {
+                    PdfPageLabelReader.read(document, totalPages).forEach { (page, label) -> labels.put(page.toString(), label) }
+                }
+                if (includeSections) {
+                    val digitalText = PdfTextExtractorWorker.extractAllPagesText(document)
+                    val textPages = if (ocrMissingText) {
+                        val language = OcrLanguage.requireModel(params.optString("language", OcrLanguage.ENGLISH.model))
+                        PdfTextExtractorWorker.readMissingPages(context, sourceFd, document, digitalText, language)
+                    } else digitalText
+                    scannedOnly = textPages.all { it.isBlank() }
+                    textPages.forEachIndexed { index, text ->
+                        val paragraphs = JSONArray()
+                        text.split(Regex("\\n\\s*\\n")).map(String::trim).filter(String::isNotEmpty).forEach(paragraphs::put)
+                        sections.put(JSONObject().put("pageNumber", index + 1).put("title", JSONObject.NULL).put("paragraphs", paragraphs))
+                    }
                 }
                 arr
             } finally {
@@ -65,7 +74,7 @@ object PdfOutlineReaderWorker {
         }
         
         val resultString = JSONObject().put("sections", sections).put("bookmarks", if (isEpub) JSONArray() else resultArr)
-            .put("isScannedOnly", scannedOnly).put("totalPages", totalPages).toString()
+            .put("isScannedOnly", scannedOnly).put("totalPages", totalPages).put("pageLabels", labels).toString()
         JailQuotas.enforceStringLength(resultString, JailQuotas.MAX_TEXT_BYTES, "Reflow document")
         if (destFd != null) {
             com.pdfchemy.app.jail.boundedFileOutput(destFd.fileDescriptor).use { output ->
@@ -86,57 +95,33 @@ object PdfOutlineReaderWorker {
         return map
     }
 
-    private fun parseOutlineNode(
-        doc: PDDocument, 
-        node: PDOutlineNode, 
-        pageIndexMap: Map<COSDictionary, Int>, 
-        visitedNodes: MutableSet<Int>, 
-        depth: Int
-    ): List<JSONObject> {
-        if (depth > 20 || visitedNodes.size > JailQuotas.MAX_BOOKMARKS) return emptyList()
-
-        val result = mutableListOf<JSONObject>()
-        var currentItem = node.firstChild
-        
-        while (currentItem != null) {
-            val nodeId = System.identityHashCode(currentItem)
-            if (visitedNodes.contains(nodeId)) {
-                currentItem = currentItem.nextSibling
-                continue
-            }
-            visitedNodes.add(nodeId)
-            
-            if (visitedNodes.size > JailQuotas.MAX_BOOKMARKS) {
-                break // Stop processing to enforce quota
-            }
-
-            val title = currentItem.title ?: "Untitled"
-            var pageIndex = 0
-            try {
-                val page = currentItem.findDestinationPage(doc)
-                if (page != null) {
-                    pageIndex = pageIndexMap[page.cosObject] ?: 0
+    private fun appendBookmarks(doc: PDDocument, outline: PDOutlineNode, result: JSONArray) {
+        data class Pending(val item: PDOutlineItem, val target: JSONArray, val depth: Int)
+        val first = outline.firstChild ?: return
+        val pageIndices = buildPageIndexMap(doc)
+        val visited = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<COSDictionary, Boolean>())
+        val pending = ArrayDeque<Pending>()
+        pending.addLast(Pending(first, result, 0))
+        while (pending.isNotEmpty() && visited.size < JailQuotas.MAX_OUTLINE_BOOKMARKS) {
+            val (item, target, depth) = pending.removeLast()
+            if (!visited.add(item.cosObject)) continue
+            val page = try { item.findDestinationPage(doc) } catch (_: Exception) { null }
+            val bookmark = JSONObject()
+                .put("title", (item.title ?: "Untitled").take(256))
+                .put("pageNumber", (page?.let { pageIndices[it.cosObject] } ?: 0) + 1)
+            target.put(bookmark)
+            item.nextSibling?.let { pending.addLast(Pending(it, target, depth)) }
+            item.firstChild?.let { child ->
+                if (depth < JailQuotas.MAX_OUTLINE_CHILD_DEPTH) {
+                    val children = JSONArray()
+                    bookmark.put("children", children)
+                    pending.addLast(Pending(child, children, depth + 1))
+                } else {
+                    // Keep deeper destinations in reading order at the last representable level.
+                    pending.addLast(Pending(child, target, depth))
                 }
-            } catch (_: Exception) {}
-
-            val children = if (currentItem.hasChildren()) {
-                parseOutlineNode(doc, currentItem, pageIndexMap, visitedNodes, depth + 1)
-            } else {
-                emptyList()
             }
-
-            val obj = JSONObject()
-            obj.put("title", title)
-            obj.put("pageNumber", (pageIndex + 1).coerceAtLeast(1))
-            if (children.isNotEmpty()) {
-                val cArr = JSONArray()
-                for (c in children) cArr.put(c)
-                obj.put("children", cArr)
-            }
-            result.add(obj)
-            currentItem = currentItem.nextSibling
         }
-        return result
     }
 
     private fun extractEpubChapters(context: Context, sourceFd: ParcelFileDescriptor): List<Pair<String, List<String>>> {

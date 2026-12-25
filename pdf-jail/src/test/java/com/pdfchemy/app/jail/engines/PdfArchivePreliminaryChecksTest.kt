@@ -70,6 +70,50 @@ class PdfArchivePreliminaryChecksTest {
         assertEquals("The legacy score describes presence checks, never compliance", 100, result.getInt("complianceScore"))
         assertFalse(result.getBoolean("isCompliant"))
     }
+    @Test fun validXmpIdentificationIsReportedAsAnUnverifiedClaim() {
+        val packet = """
+            <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+                     xmlns:ident="http://www.aiim.org/pdfa/ns/id/">
+                <rdf:Description rdf:about="" ident:part="2" ident:conformance="U"/>
+            </rdf:RDF>
+        """.trimIndent()
+        val result = inspect { doc ->
+            doc.documentCatalog.metadata = PDMetadata(doc).apply { importXMPMetadata(packet.toByteArray()) }
+        }
+        assertTrue(passed(result, "PDF/A identification in XMP"))
+    }
+
+    @Test fun fakeIccHeaderAndWrongNamespaceDoNotPassTheirPreliminaryChecks() {
+        val result = inspect { doc ->
+            doc.documentCatalog.metadata = PDMetadata(doc).apply {
+                importXMPMetadata("""<foo xmlns:pdfaid="https://example.com/" pdfaid:part="1"/>""".toByteArray())
+            }
+            val profile = doc.document.createCOSStream()
+            profile.createOutputStream().use { it.write(ByteArray(128)) }
+            val intent = COSDictionary().apply {
+                setItem(COSName.TYPE, COSName.getPDFName("OutputIntent"))
+                setItem(COSName.getPDFName("DestOutputProfile"), profile)
+            }
+            doc.documentCatalog.cosObject.setItem(COSName.getPDFName("OutputIntents"), COSArray().apply { add(intent) })
+        }
+        assertFalse(passed(result, "ICC profile header"))
+        assertFalse(passed(result, "PDF/A identification in XMP"))
+    }
+
+    @Test fun nonembeddedFontInNestedFormIsReported() {
+        val result = inspect { doc ->
+            val inside = com.tom_roush.pdfbox.pdmodel.graphics.form.PDFormXObject(doc).apply {
+                resources = PDResources().apply { put(COSName.getPDFName("F1"), PDType1Font.HELVETICA) }
+            }
+            val outside = com.tom_roush.pdfbox.pdmodel.graphics.form.PDFormXObject(doc).apply {
+                resources = PDResources().apply { put(COSName.getPDFName("Inner"), inside) }
+            }
+            doc.getPage(0).resources = PDResources().apply { put(COSName.getPDFName("Outer"), outside) }
+        }
+        assertTrue(passed(result, "Referenced page-font embedding"))
+        assertFalse(passed(result, "Form XObject fonts"))
+    }
+
     @Test fun forbiddenCatalogActionIsReported() {
         val result = inspect { it.documentCatalog.openAction = PDActionJavaScript("app.alert('fixture')") }
         assertFalse(passed(result, "Catalog action entries"))

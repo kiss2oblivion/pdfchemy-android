@@ -90,11 +90,20 @@ tasks.withType<Test>().configureEach {
 
 val pinnedTesseractSha256 = "ef7a618021f07d98bbebdc99884ffd7c0458e4b89b277f34227c26ab2b00909e"
 
+val pinnedOcrModels = mapOf(
+    "ron" to "9adfde6b51ba4b97efd10ea37c3070fd3fc2bad7815e81f5c3c198cd96216cc9",
+    "fra" to "ced037562e8c80c13122dece28dd477d399af80911a28791a66a63ac1e3445ca",
+    "deu" to "19d219bbb6672c869d20a9636c6816a81eb9a71796cb93ebe0cb1530e2cdb22d",
+    "spa" to "6f2e04d02774a18f01bed44b1111f2cd7f3ba7ac9dc4373cd3f898a40ea6b464"
+)
+
 val verifyTesseractAarHash = tasks.register("verifyTesseractAarHash") {
     description = "Enforces executable policy: verifies the vendored Tesseract4Android AAR SHA-256 against pinned cryptographic hash."
     val aarFile = file("libs/tesseract4android-4.9.0-inmemory.aar")
     inputs.file(aarFile)
     inputs.property("pinnedTesseractSha256", pinnedTesseractSha256)
+    inputs.property("pinnedOcrModels", pinnedOcrModels)
+    inputs.files(pinnedOcrModels.keys.map { file("src/main/assets/tessdata/$it.traineddata") })
     outputs.upToDateWhen { true }
     doLast {
         if (!aarFile.exists()) {
@@ -115,6 +124,12 @@ val verifyTesseractAarHash = tasks.register("verifyTesseractAarHash") {
                 "Actual:   $actualHash\n" +
                 "Build aborted due to untrusted/modified vendored artifact."
             )
+        }
+        for ((code, expected) in pinnedOcrModels) {
+            val model = file("src/main/assets/tessdata/$code.traineddata")
+            val actual = MessageDigest.getInstance("SHA-256").digest(model.readBytes())
+                .joinToString("") { "%02x".format(it) }
+            check(actual == expected) { "Tesseract language model hash mismatch: $code" }
         }
         logger.lifecycle("verifyTesseractAarHash: Verified tesseract4android-4.9.0-inmemory.aar SHA-256 ($actualHash) matches pinned policy.")
     }

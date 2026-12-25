@@ -116,6 +116,7 @@ interface IPdfJailService {
         String expectedSha256,
         long expectedSize,
         IBinder scratchBinder,
+        String language,
         com.pdfchemy.app.jail.IPdfOcrProgressCallback progress,
         com.pdfchemy.app.jail.IPdfJailStringCallback callback
     );

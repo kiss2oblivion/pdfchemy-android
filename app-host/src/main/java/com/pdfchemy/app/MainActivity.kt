@@ -388,6 +388,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private val incomingPdfUriState = MutableStateFlow<Uri?>(null)
+    private val incomingPdfBatchState = MutableStateFlow<IncomingPdfBatch?>(null)
 
     @androidx.annotation.VisibleForTesting
     internal val incomingPdfUriForTesting: kotlinx.coroutines.flow.StateFlow<Uri?> get() = incomingPdfUriState.asStateFlow()
@@ -402,6 +403,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_SEND_MULTIPLE) {
+            val results = com.pdfchemy.app.security.ExternalUriAdmission.admitAll(this, intent)
+            val uris = results.mapNotNull {
+                (it as? com.pdfchemy.app.security.ExternalUriAdmission.AdmissionResult.Admitted)?.uri
+            }
+            incomingPdfUriState.value = null
+            incomingPdfBatchState.value = IncomingPdfBatch(uris, results.size - uris.size)
+            return
+        }
+        incomingPdfBatchState.value = null
         val internalUri = com.pdfchemy.app.security.InternalDocumentIntents.extractTrustedUri(this, intent)
         val admission = if (internalUri != null) {
             com.pdfchemy.app.security.ExternalUriAdmission.AdmissionResult.Admitted(internalUri)
@@ -542,6 +553,7 @@ class MainActivity : AppCompatActivity() {
                 MainApp(
                     windowWidthSizeClass = windowSizeClass.widthSizeClass,
                     incomingPdfUriState = incomingPdfUriState,
+                    incomingPdfBatchState = incomingPdfBatchState,
                     isDarkTheme = useDark,
                     themeMode = themeMode,
                     hasConsented = hasConsented,
@@ -595,12 +607,15 @@ fun PremiumTopAppBar(
     }
 }
 
+data class IncomingPdfBatch(val uris: List<Uri>, val rejectedCount: Int = 0)
+
 @Composable
 fun MainApp(
     windowWidthSizeClass: WindowWidthSizeClass = WindowWidthSizeClass.Compact,
     viewModel: MainViewModel = viewModel(),
     textConverterViewModel: TextConverterViewModel = viewModel(),
     incomingPdfUriState: MutableStateFlow<Uri?>? = null,
+    incomingPdfBatchState: MutableStateFlow<IncomingPdfBatch?>? = null,
     isDarkTheme: Boolean = false,
     themeMode: String = "SYSTEM",
     hasConsented: Boolean = false,
@@ -646,6 +661,7 @@ fun MainApp(
         if (uri != null) documentAction(R.string.error_no_app_open_item) { com.pdfchemy.app.logic.DocumentActions.viewAsync(context, uri) }
     }
     val incomingPdfUri by (incomingPdfUriState?.collectAsState() ?: remember { mutableStateOf<Uri?>(null) })
+    val incomingPdfBatch by (incomingPdfBatchState?.collectAsState() ?: remember { mutableStateOf<IncomingPdfBatch?>(null) })
     val isVanguardEnabled by viewModel.isVanguardEnabled.collectAsState()
     var showVanguardBlockedDialog by remember { mutableStateOf(false) }
     var showVanguardEncryptedDialog by remember { mutableStateOf(false) }
@@ -653,14 +669,65 @@ fun MainApp(
     var isVanguardScanning by remember { mutableStateOf(false) }
     var vanguardScanningFileName by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(incomingPdfUri) {
+    LaunchedEffect(incomingPdfUri, incomingPdfBatch) {
+        val batch = incomingPdfBatch
+        if (batch != null) {
+            try {
+                val maxShared = com.pdfchemy.app.security.SecurityLimits.MAX_STAGED_DOCUMENTS
+                if (viewModel.isProcessingActive()) {
+                    Toast.makeText(context, R.string.shared_pdf_batch_busy, Toast.LENGTH_LONG).show()
+                    return@LaunchedEffect
+                }
+                if (batch.uris.isEmpty()) {
+                    viewModel.notifyError(context.getString(R.string.shared_pdf_batch_empty))
+                    return@LaunchedEffect
+                }
+                if (batch.uris.size > maxShared) {
+                    viewModel.notifyError(context.getString(R.string.shared_pdf_batch_limit, maxShared))
+                    return@LaunchedEffect
+                }
+                isVanguardScanning = isVanguardEnabled
+                com.pdfchemy.app.logic.VanguardPickerProcessor.processMultiple(
+                    context, batch.uris, isVanguardEnabled
+                ).use { outcome ->
+                    when (outcome) {
+                        is com.pdfchemy.app.logic.PickerOutcome.Selected -> {
+                            viewModel.exitReader()
+                            viewModel.clearContinuityUri()
+                            readerReturnUri = null
+                            viewModel.clearSelectedFiles()
+                            viewModel.onFilesSelected(context, outcome.stagedUris)
+                            currentScreen = Screen.BatchCompressPdf
+                            if (batch.rejectedCount > 0) Toast.makeText(
+                                context, R.string.shared_pdf_batch_skipped, Toast.LENGTH_LONG
+                            ).show()
+                        }
+                        is com.pdfchemy.app.logic.PickerOutcome.BlockedThreat -> showVanguardBlockedDialog = true
+                        is com.pdfchemy.app.logic.PickerOutcome.Encrypted ->
+                            viewModel.notifyError(context.getString(R.string.shared_pdf_batch_encrypted))
+                        com.pdfchemy.app.logic.PickerOutcome.Damaged ->
+                            viewModel.notifyError(context.getString(R.string.document_damaged_recovery))
+                        com.pdfchemy.app.logic.PickerOutcome.ProviderError ->
+                            viewModel.notifyError(context.getString(R.string.document_load_recovery))
+                        com.pdfchemy.app.logic.PickerOutcome.Cancelled -> Unit
+                    }
+                }
+            } finally {
+                isVanguardScanning = false
+                incomingPdfBatchState?.compareAndSet(batch, null)
+            }
+            return@LaunchedEffect
+        }
+
+        val incoming = incomingPdfUri
+
         com.pdfchemy.app.ui.guardDocumentLoad(onFailure = {
             viewModel.notifyError(context.getString(R.string.document_load_recovery))
             isVanguardScanning = false
             vanguardScanningFileName = null
-            incomingPdfUriState?.value = null
+            incomingPdfUriState?.compareAndSet(incoming, null)
         }) {
-            incomingPdfUri?.let { originalUri ->
+            incoming?.let { originalUri ->
                 val uri = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.pdfchemy.app.utils.DocumentStager.stageDocumentCancellable(context, originalUri).uri }
                 val name = com.pdfchemy.app.utils.FileUtils.getFileName(context, uri)?.lowercase() ?: ""
                 val resolvedTarget = com.pdfchemy.app.logic.ReaderNavigationCoordinator.resolveDocumentEntryScreen(uri, name)
@@ -697,7 +764,7 @@ fun MainApp(
                         currentScreen = resolvedTarget
                     }
                 }
-                incomingPdfUriState?.value = null
+                incomingPdfUriState?.compareAndSet(incoming, null)
             }
         }
     }
@@ -956,8 +1023,15 @@ fun MainApp(
                 Screen.PdfToImages -> PdfToImagesScreen(viewModel) { returnFromTool(Screen.CreateCategory) }
                 // [FEATURE: Scan to PDF] — Hardware camera scan with edge auto-detection and perspective correction
                 Screen.ScanPdf -> ScanPdfScreen(viewModel, onNavigateToTool = { currentScreen = it }) { returnFromTool(Screen.CreateCategory) }
+                Screen.SavedScans -> com.pdfchemy.app.ui.SavedScansScreen(
+                    onOpen = { currentScreen = Screen.PdfReader(it) },
+                    onBack = { currentScreen = Screen.CreateCategory }
+                )
                 // [FEATURE: EPUB to PDF Converter] — Standard EPUB parsing with fonts/margins to paginated PDF
-                Screen.EbookConverter -> EbookConverterScreen(viewModel) { returnFromTool(Screen.CreateCategory) }
+                is Screen.EbookConverter -> {
+                    val comic = (targetScreen as Screen.EbookConverter).comicUri
+                    key(comic) { EbookConverterScreen(viewModel, comic) { returnFromTool(Screen.CreateCategory) } }
+                }
                 // [FEATURE: Markdown to PDF Studio] — Rich Markdown editor with live preview
                 Screen.MarkdownStudio -> MarkdownStudioScreen(viewModel) { returnFromTool(Screen.CreateCategory) }
                 // [FEATURE: Text to PDF Converter] — Converts .txt, source code, and logs into paginated PDF
@@ -980,7 +1054,7 @@ fun MainApp(
                 // [FEATURE: Visual PDF Editor] — Pen, highlighter, text overlays, shape rectangles, signature stamp
                 is Screen.PdfEditor -> {
                     val editorScreen = targetScreen as Screen.PdfEditor
-                    PdfEditorScreen(viewModel, editorScreen.initialPdfUri) {
+                    PdfEditorScreen(viewModel, editorScreen.initialPdfUri, editorScreen.initialPageIndex) {
                         returnFromTool(if (editorScreen.initialPdfUri != null) Screen.Home else Screen.OrganizeCategory)
                     }
                 }
@@ -990,10 +1064,16 @@ fun MainApp(
                         viewModel = viewModel,
                         initialUri = readerScreen.initialPdfUri,
                         onBack = {
+                            val requested = readerScreen.initialPdfUri
+                            val source = requested?.let { com.pdfchemy.app.utils.DocumentStager.originalSourceFor(it) } ?: requested
                             readerReturnUri = null
                             viewModel.exitReader()
                             viewModel.clearContinuityUri()
-                            currentScreen = if (readerScreen.initialPdfUri != null) Screen.Home else Screen.OrganizeCategory
+                            currentScreen = when {
+                                com.pdfchemy.app.logic.SavedScanStore(context).matches(source) -> Screen.SavedScans
+                                requested != null -> Screen.Home
+                                else -> Screen.OrganizeCategory
+                            }
                         },
                         onNavigateToTool = { screen ->
                             currentScreen = viewModel.navigateFromReaderToTool(
@@ -1060,7 +1140,7 @@ fun MainApp(
                 // [FEATURE: Reflow Reader Studio & Offline TTS] — E-reader reflow, themes, 100% offline TTS
                 is Screen.ReflowReader -> {
                     val reflowScreen = targetScreen as Screen.ReflowReader
-                    ReflowReaderScreen(viewModel = viewModel, initialUri = reflowScreen.initialUri) { returnFromTool(Screen.OrganizeCategory) }
+                    ReflowReaderScreen(viewModel = viewModel, initialUri = reflowScreen.initialUri, initialPageIndex = reflowScreen.initialPageIndex) { returnFromTool(Screen.OrganizeCategory) }
                 }
             }
         }
@@ -1126,6 +1206,76 @@ fun MainApp(
         }
         // Dynamic Result Dialog
         when (val state = uiState) {
+            is MainViewModel.UiState.CompressionBatchComplete -> {
+                val isPremium by viewModel.isPremium.collectAsState()
+                val activity = context as? android.app.Activity
+                val close = {
+                    val opportunity = viewModel.consumeAdOpportunity()
+                    viewModel.resetState()
+                    if (activity != null && opportunity != null) {
+                        showInterstitial(activity, isPremium, false) {}
+                    }
+                }
+                AlertDialog(
+                    onDismissRequest = close,
+                    title = { Text(stringResource(R.string.title_batch_compress_result)) },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(stringResource(
+                                R.string.msg_batch_compress_success_partial,
+                                state.outputUris.size,
+                                state.files.size,
+                                viewModel.formatSize(state.files.sumOf { it.bytesSaved })
+                            ))
+                            androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 250.dp)) {
+                                items(state.files.size) { index ->
+                                    val item = state.files[index]
+                                    val output = item.output
+                                    if (output != null) {
+                                        TextButton(onClick = {
+                                            documentAction(R.string.error_no_app_can_open_file) {
+                                                com.pdfchemy.app.logic.DocumentActions.viewAsync(context, output)
+                                            }
+                                        }) {
+                                            Text(stringResource(R.string.batch_result_file_saved, item.input.name))
+                                        }
+                                    } else {
+                                        Column(Modifier.padding(vertical = 8.dp, horizontal = 12.dp)) {
+                                            Text(item.input.name, style = MaterialTheme.typography.bodyMedium)
+                                            Text(
+                                                stringResource(item.errorMessage ?: R.string.batch_result_compression_failed),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.error
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            if (state.outputUris.isNotEmpty()) {
+                                OutlinedButton(onClick = {
+                                    documentAction(R.string.error_no_sharing_app) {
+                                        com.pdfchemy.app.logic.ShareUtil.shareFilesAsync(
+                                            context, state.outputUris, context.getString(R.string.desc_share_output)
+                                        )
+                                    }
+                                }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.share)) }
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        if (state.hasFailures) {
+                            TextButton(onClick = { viewModel.retryFailedCompression(context) }) {
+                                Text(stringResource(R.string.batch_result_retry_failed))
+                            }
+                        } else {
+                            TextButton(onClick = close) { Text(stringResource(R.string.ok)) }
+                        }
+                    },
+                    dismissButton = {
+                        if (state.hasFailures) TextButton(onClick = close) { Text(stringResource(R.string.ok)) }
+                    }
+                )
+            }
             is MainViewModel.UiState.Success -> {
                 val isPremium by viewModel.isPremium.collectAsState()
                 val activity = context as? android.app.Activity
@@ -1450,8 +1600,9 @@ sealed class Screen {
     object PdfToImages : Screen()
     // [FEATURE: Scan to PDF] — Camera scan with edge detection
     object ScanPdf : Screen()
+    object SavedScans : Screen()
     // [FEATURE: EPUB to PDF Converter] — Standard EPUB book conversion
-    object EbookConverter : Screen()
+    data class EbookConverter(val comicUri: Uri? = null) : Screen()
     // [FEATURE: Markdown to PDF Studio] — Markdown editor & PDF compiler
     object MarkdownStudio : Screen()
     // [FEATURE: Text to PDF Converter] — Plain text to paginated PDF
@@ -1470,7 +1621,7 @@ sealed class Screen {
 
     // 4. ✍️ FORM FILLING & DOCUMENT EDITING (FEATURES_REGISTRY Section 4)
     // [FEATURE: Visual PDF Editor] — Pen, highlighter, text, shapes, stamp
-    data class PdfEditor(val initialPdfUri: Uri? = null) : Screen()
+    data class PdfEditor(val initialPdfUri: Uri? = null, val initialPageIndex: Int? = null) : Screen()
     data class PdfReader(val initialPdfUri: Uri? = null) : Screen()
     // [FEATURE: Quick Fill & Sign] — Flat PDF tap-to-place marks (Text, ✓, ✗, Date, Signatures)
     object QuickFillSign : Screen()
@@ -1520,7 +1671,7 @@ sealed class Screen {
 
     // 6. 📖 READING & ACCESSIBILITY (FEATURES_REGISTRY Section 6)
     // [FEATURE: Reflow Reader Studio & Offline TTS] — E-reader reflow & 100% offline TTS
-    data class ReflowReader(val initialUri: Uri? = null) : Screen()
+    data class ReflowReader(val initialUri: Uri? = null, val initialPageIndex: Int? = null) : Screen()
 }
 
 internal fun readerAwareScreenSaver(viewModel: MainViewModel): Saver<Screen, String> = Saver(
@@ -1534,9 +1685,11 @@ internal fun readerAwareScreenSaver(viewModel: MainViewModel): Saver<Screen, Str
 val ScreenSaver: Saver<Screen, String> = Saver(
     save = { screen ->
         when (screen) {
-            is Screen.PdfEditor -> "PdfEditor:${screen.initialPdfUri?.toString() ?: ""}"
+            is Screen.PdfEditor -> screen.initialPageIndex?.let { "PdfEditorAt:$it:${screen.initialPdfUri ?: ""}" }
+                ?: "PdfEditor:${screen.initialPdfUri ?: ""}"
             is Screen.PdfReader -> "PdfReader:${screen.initialPdfUri?.toString() ?: ""}"
-            is Screen.ReflowReader -> "ReflowReader:${screen.initialUri?.toString() ?: ""}"
+            is Screen.ReflowReader -> screen.initialPageIndex?.let { "ReflowReaderAt:$it:${screen.initialUri ?: ""}" }
+                ?: "ReflowReader:${screen.initialUri ?: ""}"
             is Screen.UnlockPdf -> "UnlockPdf:${screen.initialUri?.toString() ?: ""}"
             is Screen.SplitPdf -> "SplitPdf:${screen.initialUri?.toString() ?: ""}"
             is Screen.OfficeExport -> "OfficeExport:${screen.initialFormat.name}"
@@ -1568,7 +1721,8 @@ val ScreenSaver: Saver<Screen, String> = Saver(
             Screen.ImagesToPdf -> "ImagesToPdf"
             Screen.PdfToImages -> "PdfToImages"
             Screen.ScanPdf -> "ScanPdf"
-            Screen.EbookConverter -> "EbookConverter"
+            Screen.SavedScans -> "SavedScans"
+            is Screen.EbookConverter -> screen.comicUri?.let { "EbookConverter:$it" } ?: "EbookConverter"
             Screen.MarkdownStudio -> "MarkdownStudio"
             Screen.TextToPdf -> "TextToPdf"
             Screen.TextConverter -> "TextConverter"
@@ -1602,6 +1756,12 @@ val ScreenSaver: Saver<Screen, String> = Saver(
     },
     restore = { str ->
         when {
+            str.startsWith("PdfEditorAt:") || str.startsWith("ReflowReaderAt:") -> {
+                val target = str.substringAfter(':')
+                val page = target.substringBefore(':').toIntOrNull()?.takeIf { it >= 0 }
+                val uri = target.substringAfter(':', "").takeIf { it.isNotEmpty() }?.toUri()
+                if (str.startsWith("PdfEditorAt:")) Screen.PdfEditor(uri, page) else Screen.ReflowReader(uri, page)
+            }
             str.startsWith("PdfEditor:") -> {
                 val uriStr = str.removePrefix("PdfEditor:")
                 Screen.PdfEditor(if (uriStr.isNotEmpty()) uriStr.toUri() else null)
@@ -1658,6 +1818,7 @@ val ScreenSaver: Saver<Screen, String> = Saver(
             str == "FillForm" -> Screen.FillForm
             str == "OcrPdf" -> Screen.OcrPdf
             str == "ScanPdf" -> Screen.ScanPdf
+            str == "SavedScans" -> Screen.SavedScans
             str == "SignPdf" -> Screen.SignPdf
             str == "PageOrganizer" -> Screen.PageOrganizer()
             str == "Watermark" -> Screen.Watermark
@@ -1669,7 +1830,8 @@ val ScreenSaver: Saver<Screen, String> = Saver(
             str == "CropPdf" -> Screen.CropPdf
             str == "MetadataSanitizer" -> Screen.MetadataSanitizer
             str == "MarkdownStudio" -> Screen.MarkdownStudio
-            str == "EbookConverter" -> Screen.EbookConverter
+            str == "EbookConverter" -> Screen.EbookConverter()
+            str.startsWith("EbookConverter:") -> Screen.EbookConverter(str.removePrefix("EbookConverter:").toUri())
             str == "FlattenPdf" -> Screen.FlattenPdf
             str == "Booklet" -> Screen.Booklet
             str == "RepairPdf" -> Screen.RepairPdf
@@ -1965,7 +2127,7 @@ fun HomeScreen(
                             title = stringResource(R.string.menu_read_pdf),
                             subtitle = stringResource(R.string.menu_read_pdf_desc),
                             icon = Icons.AutoMirrored.Rounded.MenuBook,
-                            onClick = { onNavigate(Screen.PdfEditor()) },
+                            onClick = { readerPicker.launch() },
                             modifier = Modifier.fillMaxWidth().height(100.dp)
                         )
                         Spacer(modifier = Modifier.height(14.dp))
@@ -2168,48 +2330,12 @@ fun CreateCategoryScreen(onNavigate: (Screen) -> Unit, onBack: () -> Unit) {
         if (result.resultCode == android.app.Activity.RESULT_OK) {
             val scanningResult = com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult.fromActivityResultIntent(result.data)
             scanningResult?.pdf?.uri?.let { pdfUri ->
-                scannedPdfUri = pdfUri
                 coroutineScope.launch {
-                    var savedScanFile: File? = null
                     try {
-                        val scansDir = java.io.File(context.filesDir, "scans")
-                        if (!scansDir.exists()) scansDir.mkdirs()
-
-                        val timeStamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())
-                        val fileName = "${context.getString(R.string.scan_prefix)}$timeStamp.pdf"
-                        val destFile = java.io.File(scansDir, fileName)
-                        savedScanFile = destFile
-
-                        val copiedBytes = withContext(Dispatchers.IO) {
-                            requireNotNull(context.contentResolver.openInputStream(pdfUri)) { "Cannot read scanned PDF" }.use { input ->
-                                com.pdfchemy.app.security.BoundedOutputStream(
-                                    java.io.FileOutputStream(destFile),
-                                    com.pdfchemy.app.security.SecurityLimits.MAX_PDF_FILESIZE
-                                ).use { output ->
-                                    val buffer = ByteArray(64 * 1024)
-                                    var total = 0L
-                                    while (true) {
-                                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                                        val count = input.read(buffer)
-                                        if (count < 0) break
-                                        output.write(buffer, 0, count)
-                                        total += count
-                                    }
-                                    total
-                                }
-                            }
-                        }
-                        require(copiedBytes > 0L) { "Scanned PDF is empty" }
-
-                        val internalUri = androidx.core.content.FileProvider.getUriForFile(
-                            context,
-                            "${context.packageName}.fileprovider",
-                            destFile
-                        )
-
-                        val historyRepo = com.pdfchemy.app.logic.HistoryRepository(context)
-                        historyRepo.addHistoryItem(internalUri, fileName, context.getString(R.string.menu_scan))
-                        savedScanFile = null // Successful persistence: later UI cancellation must retain it.
+                        val scan = com.pdfchemy.app.logic.SavedScanStore(context).save(pdfUri, context.getString(R.string.scan_prefix))
+                        scannedPdfUri = scan.uri
+                        com.pdfchemy.app.logic.HistoryRepository(context)
+                            .addHistoryItem(scan.uri, scan.name, context.getString(R.string.menu_scan))
 
                         // Show snackbar with Export option
                         val snackbarResult = snackbarHostState.showSnackbar(
@@ -2221,10 +2347,8 @@ fun CreateCategoryScreen(onNavigate: (Screen) -> Unit, onBack: () -> Unit) {
                             saveScannedPdfLauncher.launch(com.pdfchemy.app.logic.FileUtil.generateSuggestedName(context, null, context.getString(R.string.default_scanned_doc_name)))
                         }
                     } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                        savedScanFile?.delete()
                         throw cancelled
                     } catch (e: Exception) {
-                        savedScanFile?.delete()
                         AppLogger.e("Exception caught in MainActivity", e)
                         snackbarHostState.showSnackbar(context.getString(R.string.msg_failed_scan))
                     }
@@ -2275,6 +2399,14 @@ fun CreateCategoryScreen(onNavigate: (Screen) -> Unit, onBack: () -> Unit) {
                     subtitle = stringResource(R.string.menu_scan_desc),
                     icon = Icons.Rounded.DocumentScanner,
                     onClick = { launchScanner() }
+                )
+            }
+            item {
+                ToolCard(
+                    title = stringResource(R.string.saved_scans_title),
+                    subtitle = stringResource(R.string.saved_scans_description),
+                    icon = Icons.Rounded.FolderOpen,
+                    onClick = { onNavigate(Screen.SavedScans) }
                 )
             }
             item {
@@ -2371,7 +2503,7 @@ fun CreateCategoryScreen(onNavigate: (Screen) -> Unit, onBack: () -> Unit) {
                     title = stringResource(R.string.menu_ebook_suite),
                     subtitle = stringResource(R.string.menu_ebook_suite_desc),
                     icon = Icons.Rounded.AutoStories,
-                    onClick = { onNavigate(Screen.EbookConverter) }
+                    onClick = { onNavigate(Screen.EbookConverter()) }
                 )
             }
 

@@ -1,10 +1,9 @@
 package com.pdfchemy.app.ui
 
-import android.graphics.Bitmap
 import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,6 +17,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,8 +34,14 @@ import com.pdfchemy.app.R
 import com.pdfchemy.app.logic.DocumentDiffSummary
 import com.pdfchemy.app.logic.PdfDiffEngine
 import com.pdfchemy.app.utils.FileUtils
+import com.pdfchemy.app.logic.DocumentActions
+import com.pdfchemy.app.logic.StagedSelectionOwner
+import com.pdfchemy.app.utils.ResourceTransferOwner
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 enum class CompareViewMode {
@@ -63,22 +69,47 @@ fun PdfCompareScreen(
     var currentPageIndex by remember { mutableIntStateOf(0) }
     var viewMode by remember { mutableStateOf(CompareViewMode.VISUAL_OVERLAY) }
 
+    var firstRange by rememberSaveable { mutableStateOf("") }
+    var secondRange by rememberSaveable { mutableStateOf("") }
+    var comparisonError by remember { mutableStateOf<String?>(null) }
+    var comparisonJob by remember { mutableStateOf<Job?>(null) }
+    var isSharing by remember { mutableStateOf(false) }
+    val selectedSources = remember { StagedSelectionOwner() }
     val currentDiffSummary by rememberUpdatedState(diffSummary)
     DisposableEffect(Unit) {
+        selectedSources.retainOnly(listOfNotNull(doc1Uri, doc2Uri))
         onDispose {
-            currentDiffSummary?.pageDiffs?.forEach { it.diffBitmap?.let { bmp -> if (!bmp.isRecycled) bmp.recycle() } }
+            selectedSources.close()
+            currentDiffSummary?.recyclePreviews()
         }
     }
 
     fun runComparison(u1: Uri, u2: Uri) {
-        diffSummary?.pageDiffs?.forEach { it.diffBitmap?.let { bmp -> if (!bmp.isRecycled) bmp.recycle() } }
+        if (isComparing) return
+        diffSummary?.recyclePreviews()
         diffSummary = null
+        comparisonError = null
         isComparing = true
-        coroutineScope.launch(Dispatchers.IO) {
-            val result = PdfDiffEngine.compareDocuments(context, u1, u2)
-            withContext(Dispatchers.Main) {
-                diffSummary = result
+        val range1 = firstRange
+        val range2 = secondRange
+        comparisonJob = coroutineScope.launch {
+            try {
+                ResourceTransferOwner<DocumentDiffSummary>(DocumentDiffSummary::recyclePreviews).use { owner ->
+                    diffSummary = withContext(Dispatchers.IO) {
+                        PdfDiffEngine.compareDocuments(context, u1, u2, range1, range2).also(owner::stage)
+                    }
+                    owner.commit()
+                }
                 currentPageIndex = 0
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: PdfDiffEngine.InvalidPageRange) {
+                comparisonError = context.getString(R.string.compare_invalid_range, error.documentNumber, error.pageCount)
+            } catch (error: Exception) {
+                comparisonError = if (error is PdfDiffEngine.ComparisonRangeTooLarge) {
+                    context.getString(R.string.compare_range_limit, PdfDiffEngine.MAX_PAGES_PER_DOCUMENT)
+                } else context.getString(R.string.compare_error)
+            } finally {
                 isComparing = false
             }
         }
@@ -86,14 +117,49 @@ fun PdfCompareScreen(
 
     val doc1PickerLauncher = rememberVanguardPdfPicker { uri ->
         doc1Uri = uri
-        val currentDoc2 = doc2Uri
-        if (currentDoc2 != null) runComparison(uri, currentDoc2)
+        firstRange = ""
+        comparisonError = null
+        selectedSources.retainOnly(listOfNotNull(doc1Uri, doc2Uri))
     }
 
     val doc2PickerLauncher = rememberVanguardPdfPicker { uri ->
         doc2Uri = uri
-        val currentDoc1 = doc1Uri
-        if (currentDoc1 != null) runComparison(currentDoc1, uri)
+        secondRange = ""
+        comparisonError = null
+        selectedSources.retainOnly(listOfNotNull(doc1Uri, doc2Uri))
+    }
+
+    fun shareReport(summary: DocumentDiffSummary) {
+        if (isSharing) return
+        isSharing = true
+        val original = doc1Uri
+        val revised = doc2Uri
+        coroutineScope.launch {
+            try {
+                ResourceTransferOwner<java.io.File>({ it.delete() }).use { owner ->
+                    val report = withContext(Dispatchers.IO) {
+                        val file = java.io.File.createTempFile("compare_", ".txt", context.cacheDir)
+                        owner.stage(file)
+                        val coroutine = kotlinx.coroutines.currentCoroutineContext()
+                        file.bufferedWriter().use { writer ->
+                            PdfDiffEngine.writeReport(
+                                writer, summary,
+                                original?.let { FileUtils.getFileName(context, it) }.orEmpty(),
+                                revised?.let { FileUtils.getFileName(context, it) }.orEmpty()
+                            ) { coroutine.ensureActive() }
+                        }
+                        file
+                    }
+                    DocumentActions.shareAsync(context, Uri.fromFile(report), "PDF comparison.txt")
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                viewModel.notifyError(context.getString(R.string.compare_report_error))
+            } finally {
+                isSharing = false
+            }
+        }
     }
 
     Scaffold(
@@ -113,7 +179,11 @@ fun PdfCompareScreen(
                                 val u2 = doc1Uri!!
                                 doc1Uri = u1
                                 doc2Uri = u2
-                                runComparison(u1, u2)
+                                val originalRange = firstRange
+                                firstRange = secondRange
+                                secondRange = originalRange
+                                comparisonError = null
+                                if (diffSummary != null) runComparison(u1, u2)
                             }
                         ) {
                             Icon(Icons.Rounded.SwapHoriz, contentDescription = stringResource(R.string.desc_swap_compare_pdfs))
@@ -121,8 +191,14 @@ fun PdfCompareScreen(
                     }
                     if (diffSummary != null && !isComparing) {
                         IconButton(
+                            onClick = { diffSummary?.let(::shareReport) },
+                            enabled = !isSharing
+                        ) {
+                            Icon(Icons.Rounded.Share, contentDescription = stringResource(R.string.compare_share_report))
+                        }
+                        IconButton(
                             onClick = {
-                                diffSummary?.pageDiffs?.forEach { it.diffBitmap?.let { bmp -> if (!bmp.isRecycled) bmp.recycle() } }
+                                diffSummary?.recyclePreviews()
                                 diffSummary = null
                             }
                         ) {
@@ -145,7 +221,7 @@ fun PdfCompareScreen(
             if (diffSummary == null) {
                 // PDF Selection Cards (Original vs Modified)
                 Card(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)),
                     shape = RoundedCornerShape(16.dp)
                 ) {
@@ -168,7 +244,7 @@ fun PdfCompareScreen(
                         ) {
                             // Doc 1 (Original)
                             OutlinedCard(
-                                modifier = Modifier.weight(1f).clickable { doc1PickerLauncher.launch(arrayOf("application/pdf")) },
+                                modifier = Modifier.weight(1f).clickable(enabled = !isComparing) { doc1PickerLauncher.launch(arrayOf("application/pdf")) },
                                 shape = RoundedCornerShape(12.dp)
                             ) {
                                 Column(
@@ -193,7 +269,7 @@ fun PdfCompareScreen(
 
                             // Doc 2 (Modified)
                             OutlinedCard(
-                                modifier = Modifier.weight(1f).clickable { doc2PickerLauncher.launch(arrayOf("application/pdf")) },
+                                modifier = Modifier.weight(1f).clickable(enabled = !isComparing) { doc2PickerLauncher.launch(arrayOf("application/pdf")) },
                                 shape = RoundedCornerShape(12.dp)
                             ) {
                                 Column(
@@ -217,13 +293,39 @@ fun PdfCompareScreen(
                             }
                         }
 
-                        if (isComparing) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
+                        if (doc1Uri != null && doc2Uri != null) {
+                            OutlinedTextField(
+                                value = firstRange,
+                                onValueChange = { if (it.length <= 25) firstRange = it },
+                                label = { Text(stringResource(R.string.compare_original_range)) },
+                                placeholder = { Text(stringResource(R.string.compare_range_placeholder)) },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                                enabled = !isComparing
+                            )
+                            OutlinedTextField(
+                                value = secondRange,
+                                onValueChange = { if (it.length <= 25) secondRange = it },
+                                label = { Text(stringResource(R.string.compare_revised_range)) },
+                                placeholder = { Text(stringResource(R.string.compare_range_placeholder)) },
+                                supportingText = {
+                                    Text(stringResource(R.string.compare_range_limit, PdfDiffEngine.MAX_PAGES_PER_DOCUMENT))
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                                enabled = !isComparing
+                            )
+                            comparisonError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                            if (isComparing) {
                                 CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.5.dp)
-                                Text(stringResource(R.string.comparing_documents_progress), style = MaterialTheme.typography.bodyMedium)
+                                Text(stringResource(R.string.comparing_documents_progress))
+                                TextButton(onClick = { comparisonJob?.cancel() }) { Text(stringResource(R.string.cancel)) }
+                            } else {
+                                Button(onClick = {
+                                    val first = doc1Uri ?: return@Button
+                                    val second = doc2Uri ?: return@Button
+                                    runComparison(first, second)
+                                }) { Text(stringResource(R.string.menu_compare_pdfs)) }
                             }
                         }
                     }
@@ -299,31 +401,29 @@ fun PdfCompareScreen(
                             Text(stringResource(R.string.no_visual_diff_available), color = Color.Gray)
                         }
                     } else {
-                        // Text Changes Log
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(16.dp)
-                                .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            if (currentDiff != null && (currentDiff.textAddedLines.isNotEmpty() || currentDiff.textRemovedLines.isNotEmpty())) {
+                        if (currentDiff == null || currentDiff.textAddedLines.isEmpty() && currentDiff.textRemovedLines.isEmpty()) {
+                            Text(stringResource(R.string.no_text_changes_detected), color = Color.Gray)
+                        } else key(currentPageIndex) {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize().padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (currentDiff.textShownAsBlock) {
+                                    item {
+                                        Text(stringResource(R.string.compare_text_block_notice), color = Color.DarkGray)
+                                    }
+                                }
                                 if (currentDiff.textAddedLines.isNotEmpty()) {
-                                    Text(stringResource(R.string.label_added_lines), fontWeight = FontWeight.Bold, color = Color(0xFF2E7D32), fontSize = 13.sp)
-                                    for (line in currentDiff.textAddedLines) {
-                                        Text("+ $line", color = Color(0xFF1B5E20), fontSize = 12.sp, modifier = Modifier.background(Color(0xFFE8F5E9)).padding(4.dp).fillMaxWidth())
+                                    item { Text(stringResource(R.string.label_added_lines), fontWeight = FontWeight.Bold, color = Color(0xFF2E7D32)) }
+                                    items(currentDiff.textAddedLines) { line ->
+                                        Text("+ $line", color = Color(0xFF1B5E20), modifier = Modifier.background(Color(0xFFE8F5E9)).padding(4.dp).fillMaxWidth())
                                     }
                                 }
-
                                 if (currentDiff.textRemovedLines.isNotEmpty()) {
-                                    Text(stringResource(R.string.label_removed_lines), fontWeight = FontWeight.Bold, color = Color(0xFFC62828), fontSize = 13.sp)
-                                    for (line in currentDiff.textRemovedLines) {
-                                        Text("- $line", color = Color(0xFFB71C1C), fontSize = 12.sp, modifier = Modifier.background(Color(0xFFFFEBEE)).padding(4.dp).fillMaxWidth())
+                                    item { Text(stringResource(R.string.label_removed_lines), fontWeight = FontWeight.Bold, color = Color(0xFFC62828)) }
+                                    items(currentDiff.textRemovedLines) { line ->
+                                        Text("- $line", color = Color(0xFFB71C1C), modifier = Modifier.background(Color(0xFFFFEBEE)).padding(4.dp).fillMaxWidth())
                                     }
-                                }
-                            } else {
-                                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    Text(stringResource(R.string.no_text_changes_detected), color = Color.Gray)
                                 }
                             }
                         }

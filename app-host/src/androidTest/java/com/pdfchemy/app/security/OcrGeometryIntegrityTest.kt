@@ -12,6 +12,7 @@ import android.os.ParcelFileDescriptor
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.pdfchemy.app.logic.PdfGateway
+import com.pdfchemy.app.logic.OcrLanguage
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.cos.COSName
 import com.tom_roush.pdfbox.pdmodel.PDDocument
@@ -28,6 +29,114 @@ import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class OcrGeometryIntegrityTest {
+    @Test fun mixedDocumentKeepsDigitalContentAndMakesTheScannedPageSearchable() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        PDFBoxResourceLoader.init(context)
+        val source = File.createTempFile("ocr_mixed_source_", ".pdf", context.cacheDir)
+        val output = File.createTempFile("ocr_mixed_output_", ".pdf", context.cacheDir)
+        val scan = Bitmap.createBitmap(768, 300, Bitmap.Config.ARGB_8888)
+        try {
+            Canvas(scan).apply {
+                drawColor(Color.WHITE)
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.BLACK; textSize = 64f; typeface = Typeface.DEFAULT_BOLD
+                }
+                drawText("SCANNED PAGE", 50f, 175f, paint)
+            }
+            PDDocument().use { doc ->
+                doc.addPage(PDPage()) // No content stream, so subsequent page indices must stay aligned.
+                val digital = PDPage().also(doc::addPage)
+                PDPageContentStream(doc, digital).use { stream ->
+                    stream.beginText()
+                    stream.setFont(com.tom_roush.pdfbox.pdmodel.font.PDType1Font.HELVETICA, 14f)
+                    stream.newLineAtOffset(30f, 700f)
+                    stream.showText("A precise digital heading.")
+                    stream.endText()
+                }
+                val scanned = PDPage(PDRectangle(384f, 150f)).also(doc::addPage)
+                PDPageContentStream(doc, scanned).use {
+                    it.drawImage(JPEGFactory.createFromImage(doc, scan), 0f, 0f, 384f, 150f)
+                }
+                doc.save(source)
+            }
+            val uri = Uri.fromFile(source)
+            val originalBytes = source.readBytes()
+            PdfGateway.executeEngine(context, "OCR_PROCESS", uri, Uri.fromFile(output), "{}")
+            assertArrayEquals(originalBytes, source.readBytes())
+            PDDocument.load(source).use { original ->
+                PDDocument.load(output).use { result ->
+                    assertEquals(3, result.numberOfPages)
+                    assertFalse(result.getPage(0).hasContents())
+                    assertArrayEquals(
+                        original.getPage(1).contents.use { it.readBytes() },
+                        result.getPage(1).contents.use { it.readBytes() }
+                    )
+                    assertEquals(
+                        1, result.getPage(2).resources.xObjectNames.count()
+                    )
+                    fun text(page: Int) = PDFTextStripper().apply {
+                        startPage = page
+                        endPage = page
+                    }.getText(result)
+                    assertEquals("A precise digital heading.", text(2).trim())
+                    assertTrue(text(3).contains("SCANNED"))
+                }
+            }
+
+            val reflow = com.pdfchemy.app.logic.PdfOutlineReader.loadReflowDocument(context, uri, ocrMissingText = true)
+            assertEquals(listOf(1, 2, 3), reflow.sections.map { it.pageNumber })
+            assertTrue(reflow.sections[0].paragraphs.isEmpty())
+            assertEquals(listOf("A precise digital heading."), reflow.sections[1].paragraphs)
+            assertTrue(reflow.sections[2].paragraphs.any { it.contains("SCANNED") })
+        } finally {
+            scan.recycle()
+            source.delete()
+            output.delete()
+        }
+    }
+
+    @Test fun eachNewLanguageRecognizesAccentsThroughTheProgressApi() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        PDFBoxResourceLoader.init(context)
+        val source = File.createTempFile("ocr_language_source_", ".pdf", context.cacheDir)
+        val output = File.createTempFile("ocr_language_output_", ".pdf", context.cacheDir)
+        val scan = Bitmap.createBitmap(1200, 300, Bitmap.Config.ARGB_8888)
+        try {
+            val cases = mapOf(
+                OcrLanguage.FRENCH to "\u00c9cole fran\u00e7aise",
+                OcrLanguage.GERMAN to "Gr\u00fc\u00dfe aus K\u00f6ln",
+                OcrLanguage.ROMANIAN to "\u00cenv\u0103\u021bare rom\u00e2neasc\u0103",
+                OcrLanguage.SPANISH to "Canci\u00f3n espa\u00f1ola"
+            )
+            for ((language, phrase) in cases) {
+                Canvas(scan).apply {
+                    drawColor(Color.WHITE)
+                    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.BLACK; textSize = 78f; typeface = Typeface.DEFAULT_BOLD
+                    }
+                    drawText(phrase, 55f, 177f, paint)
+                }
+                PDDocument().use { doc ->
+                    val page = PDPage(PDRectangle(600f, 150f)).also(doc::addPage)
+                    PDPageContentStream(doc, page).use {
+                        it.drawImage(JPEGFactory.createFromImage(doc, scan), 0f, 0f, 600f, 150f)
+                    }
+                    doc.save(source)
+                }
+                val response = PdfGateway.executeOcr(context, Uri.fromFile(source), Uri.fromFile(output), language) {}
+                assertTrue(response.success)
+                PDDocument.load(output).use { result ->
+                    val text = PDFTextStripper().getText(result).trim()
+                    assertEquals("Recognition and Unicode layer for " + language.model, phrase, text)
+                }
+            }
+        } finally {
+            scan.recycle()
+            source.delete()
+            output.delete()
+        }
+    }
+
     @Test fun actualOcrExportPreservesFractionalBoxesCropRotationAndPixels() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         PDFBoxResourceLoader.init(context)

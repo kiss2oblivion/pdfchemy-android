@@ -84,7 +84,7 @@ object ExternalUriAdmission {
                     intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
                 } else {
                     @Suppress("DEPRECATION")
-                    intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+                    intent.getParcelableExtra<android.os.Parcelable>(Intent.EXTRA_STREAM) as? Uri
                 }
                 streamUri?.let { results.add(it) }
                 intent.data?.let { if (it !in results) results.add(it) }
@@ -99,7 +99,7 @@ object ExternalUriAdmission {
                     intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
                 } else {
                     @Suppress("DEPRECATION")
-                    intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+                    intent.getParcelableArrayListExtra<android.os.Parcelable>(Intent.EXTRA_STREAM)?.filterIsInstance<Uri>()
                 }
                 list?.forEach { if (it !in results) results.add(it) }
                 intent.data?.let { if (it !in results) results.add(it) }

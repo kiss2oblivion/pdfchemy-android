@@ -87,6 +87,38 @@ fun ScanPdfScreen(
         }
     }
 
+    var importJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    fun importPages(uris: List<android.net.Uri>) {
+        importJob?.cancel()
+        if (uris.size > com.pdfchemy.app.security.SecurityLimits.MAX_BATCH_FDS) {
+            viewModel.notifyError(context.getString(R.string.error_scan_failed))
+            return
+        }
+        importJob = coroutineScope.launch {
+            val decoded = mutableListOf<Bitmap>()
+            var accepted = false
+            try {
+                withContext(Dispatchers.IO) {
+                    for (uri in uris) {
+                        currentCoroutineContext().ensureActive()
+                        decoded.add(requireNotNull(decodeBoundedBitmap(context, uri)))
+                    }
+                }
+                val previous = scannedBitmaps
+                scannedBitmaps = decoded
+                selectedIndex = 0
+                accepted = true
+                previous.forEach { if (!it.isRecycled) it.recycle() }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                viewModel.notifyError(context.getString(R.string.error_scan_failed))
+            } finally {
+                if (!accepted) decoded.forEach { if (!it.isRecycled) it.recycle() }
+            }
+        }
+    }
+
     // GMS Document Scanner Launcher
     val scannerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
@@ -96,52 +128,18 @@ fun ScanPdfScreen(
             val pdfUri = scanResult?.pdf?.uri
             val pageUris = scanResult?.pages?.mapNotNull { it.imageUri } ?: emptyList()
 
+            if (pageUris.size != scanResult?.pages.orEmpty().size) {
+                viewModel.notifyError(context.getString(R.string.error_scan_failed))
+                return@rememberLauncherForActivityResult
+            }
             if (pageUris.isNotEmpty()) {
-                if (pageUris.size > com.pdfchemy.app.security.SecurityLimits.MAX_BATCH_FDS) {
-                    viewModel.notifyError(context.getString(R.string.error_scan_failed))
-                    return@rememberLauncherForActivityResult
-                }
-                coroutineScope.launch(Dispatchers.IO) {
-                    val bmps = pageUris.mapNotNull { uri ->
-                        currentCoroutineContext().ensureActive()
-                        decodeBoundedBitmap(context, uri)
-                    }
-                    withContext(Dispatchers.Main) {
-                        if (bmps.isNotEmpty()) {
-                            val oldBmps = scannedBitmaps
-                            scannedBitmaps = bmps
-                            selectedIndex = 0
-                            oldBmps.forEach { if (!it.isRecycled) it.recycle() }
-                        }
-                    }
-                }
+                importPages(pageUris)
             } else if (pdfUri != null) {
                 // If GMS directly provided PDF, persist into protected app files/scans with size cap.
                 coroutineScope.launch {
-                    val scansDir = File(context.filesDir, "scans").apply { mkdirs() }
-                    val destFile = File(scansDir, "scan_${System.currentTimeMillis()}.pdf")
                     try {
-                        val copiedBytes = withContext(Dispatchers.IO) {
-                            requireNotNull(context.contentResolver.openInputStream(pdfUri)) { "Cannot read scanned PDF" }.use { input ->
-                                com.pdfchemy.app.security.BoundedOutputStream(
-                                    destFile.outputStream(),
-                                    com.pdfchemy.app.security.SecurityLimits.MAX_PDF_FILESIZE
-                                ).use { output ->
-                                    val buffer = ByteArray(64 * 1024)
-                                    var total = 0L
-                                    while (true) {
-                                        currentCoroutineContext().ensureActive()
-                                        val count = input.read(buffer)
-                                        if (count < 0) break
-                                        output.write(buffer, 0, count)
-                                        total += count
-                                    }
-                                    total
-                                }
-                            }
-                        }
-                        require(copiedBytes > 0L) { "Scanned PDF is empty" }
-                        val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", destFile)
+                        val uri = com.pdfchemy.app.logic.SavedScanStore(context)
+                            .save(pdfUri, context.getString(R.string.scan_prefix)).uri
                         if (pendingNavigation != null) {
                             viewModel.setContinuityUri(uri)
                             onNavigateToTool(if (pendingNavigation is Screen.PdfReader) Screen.PdfReader(uri) else pendingNavigation!!)
@@ -150,10 +148,8 @@ fun ScanPdfScreen(
                             onBack()
                         }
                     } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                        destFile.delete()
                         throw cancelled
                     } catch (error: Exception) {
-                        destFile.delete()
                         viewModel.notifyError(context.getString(R.string.error_scan_failed))
                     }
                 }
@@ -165,26 +161,7 @@ fun ScanPdfScreen(
     val imagePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetMultipleContents()
     ) { uris ->
-        if (uris.isNotEmpty()) {
-            if (uris.size > com.pdfchemy.app.security.SecurityLimits.MAX_BATCH_FDS) {
-                viewModel.notifyError(context.getString(R.string.error_scan_failed))
-                return@rememberLauncherForActivityResult
-            }
-            coroutineScope.launch(Dispatchers.IO) {
-                val bmps = uris.mapNotNull { uri ->
-                    currentCoroutineContext().ensureActive()
-                    decodeBoundedBitmap(context, uri)
-                }
-                withContext(Dispatchers.Main) {
-                    if (bmps.isNotEmpty()) {
-                        val oldBmps = scannedBitmaps
-                        scannedBitmaps = bmps
-                        selectedIndex = 0
-                        oldBmps.forEach { if (!it.isRecycled) it.recycle() }
-                    }
-                }
-            }
-        }
+        if (uris.isNotEmpty()) importPages(uris)
     }
 
     // Export PDF Launcher
@@ -263,6 +240,13 @@ fun ScanPdfScreen(
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.desc_back))
                     }
                 },
+                actions = {
+                    if (scannedBitmaps.isEmpty() && !isProcessing) {
+                        TextButton(onClick = { onNavigateToTool(Screen.SavedScans) }) {
+                            Text(stringResource(R.string.saved_scans_title))
+                        }
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
             )
         }
@@ -328,7 +312,7 @@ fun ScanPdfScreen(
                             onClick = {
                                 val options = GmsDocumentScannerOptions.Builder()
                                     .setGalleryImportAllowed(true)
-                                    .setPageLimit(100)
+                                    .setPageLimit(com.pdfchemy.app.security.SecurityLimits.MAX_BATCH_FDS)
                                     .setResultFormats(
                                         GmsDocumentScannerOptions.RESULT_FORMAT_JPEG,
                                         GmsDocumentScannerOptions.RESULT_FORMAT_PDF

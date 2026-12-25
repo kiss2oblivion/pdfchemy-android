@@ -168,9 +168,14 @@ fun LinearizePdfScreen(
                         Text(stringResource(R.string.label_diagnostic_status), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
 
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(stringResource(R.string.label_fast_web_view_enabled), style = MaterialTheme.typography.bodyMedium)
+                            Text(stringResource(R.string.linearize_header_label), style = MaterialTheme.typography.bodyMedium)
+                            val statusLabel = when (status?.headerStatus) {
+                                "HEADER_PRESENT" -> R.string.linearize_header_present
+                                "INCONSISTENT_HEADER" -> R.string.linearize_header_inconsistent
+                                else -> R.string.linearize_header_missing
+                            }
                             Text(
-                                text = stringResource(R.string.status_disabled),
+                                text = stringResource(statusLabel),
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

@@ -199,8 +199,11 @@ object PdfGateway {
             jail.executeEngine(token, engineName, inputs.firstOrNull(), outputs.firstOrNull(), paramsJson, renderer, staged.firstOrNull()?.sha256 ?: "", staged.firstOrNull()?.size ?: 0L, scratch, callback)
         }
 
-    suspend fun executeOcr(context: Context, sourceUri: Uri, destUri: Uri,
-        onProgress: (OcrProgress) -> Unit): StandardOutputContract {
+    suspend fun executeOcr(
+        context: Context, sourceUri: Uri, destUri: Uri,
+        language: OcrLanguage = OcrLanguagePreference.get(context),
+        onProgress: (OcrProgress) -> Unit
+    ): StandardOutputContract {
         var tracker: OcrProgressTracker? = null
         try {
             return request(context, "OCR_PROCESS", listOf(sourceUri), listOf(destUri), "{}") {
@@ -223,7 +226,7 @@ object PdfGateway {
                     }
                 }
                 jail.executeOcr(token, inputs.single(), outputs.single(), staged.single().sha256,
-                    staged.single().size, scratch, progress, result)
+                    staged.single().size, scratch, language.model, progress, result)
             } as StandardOutputContract
         } finally { tracker?.close() }
     }

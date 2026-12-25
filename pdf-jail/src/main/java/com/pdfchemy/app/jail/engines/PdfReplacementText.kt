@@ -66,24 +66,36 @@ internal class PdfReplacementText(private val document: PDDocument) {
             val bottom = -(picture.height - picture.baseline) / picture.size * emSize * fit
             if (mode != Mode.SEARCH_ONLY) content.drawImage(picture.image, Matrix(naturalWidth * fit, 0f, 0f, height, 0f, bottom))
             if (mode == Mode.IMAGE_OVERLAY) return
-            // Rendering mode 3 is a normal OCR-style text layer. ToUnicode carries the exact
-            // codepoints; no transliteration, missing-glyph substitutions or lossy image text.
-            val font = searchFont ?: createSearchFont().also { searchFont = it }
-            val codes = visualCodepoints(text)
-            require(codes.none { it in 0xD800..0xDFFF }) { "Invalid Unicode replacement text" }
-            val encoded = buildString {
-                for (point in codes) {
-                    val id = codepoints.getOrPut(point) { codepoints.size + 1 }
-                    require(id < 65536) { "Replacement character quota exceeded" }
-                    append(String.format(Locale.ROOT, "%04X", id))
-                }
-            }
-            beginText(content); content.setRenderingMode(RenderingMode.NEITHER); content.setFont(font, emSize)
-            content.setTextMatrix(Matrix(naturalWidth * fit / (codes.size * .5f * emSize).coerceAtLeast(.001f), 0f, 0f, fit, 0f, 0f))
-            @Suppress("DEPRECATION")
-            content.appendRawCommands("<$encoded> Tj\n")
-            content.endText()
+            writeInvisibleText(content, text, naturalWidth * fit, emSize, fit)
         } finally { content.restoreGraphicsState() }
+    }
+
+    fun writeInvisibleText(
+        content: PDPageContentStream,
+        text: String,
+        width: Float,
+        emSize: Float,
+        verticalScale: Float = 1f,
+        x: Float = 0f,
+        y: Float = 0f
+    ) {
+        val font = searchFont ?: createSearchFont().also { searchFont = it }
+        val codes = visualCodepoints(text)
+        require(codes.isNotEmpty() && codes.none { it in 0xD800..0xDFFF }) { "Invalid Unicode search text" }
+        val encoded = buildString {
+            for (point in codes) {
+                val id = codepoints.getOrPut(point) { codepoints.size + 1 }
+                require(id < 65536) { "Search character quota exceeded" }
+                append(String.format(Locale.ROOT, "%04X", id))
+            }
+        }
+        beginText(content)
+        content.setRenderingMode(RenderingMode.NEITHER)
+        content.setFont(font, emSize)
+        content.setTextMatrix(Matrix(width / (codes.size * .5f * emSize).coerceAtLeast(.001f), 0f, 0f, verticalScale, x, y))
+        @Suppress("DEPRECATION")
+        content.appendRawCommands("<$encoded> Tj\n")
+        content.endText()
     }
 
     private fun beginText(content: PDPageContentStream) {

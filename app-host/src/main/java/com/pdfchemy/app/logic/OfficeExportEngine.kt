@@ -73,10 +73,12 @@ object OfficeExportEngine {
     suspend fun exportToPowerPoint(
         context: Context,
         sourceUri: Uri,
-        destUri: Uri
+        destUri: Uri,
+        editableText: Boolean = false
     ): Result<OfficeExportReport> = withContext(Dispatchers.IO) {
         try {
-            val contract = PdfGateway.executeEngineTyped<OfficeExportContract>(context, "OFFICE_PPT", sourceUri, destUri, "{}")
+            val params = org.json.JSONObject().put("editableText", editableText).toString()
+            val contract = PdfGateway.executeEngineTyped<OfficeExportContract>(context, "OFFICE_PPT", sourceUri, destUri, params)
             if (contract.success) {
                 Result.success(
                     OfficeExportReport(

@@ -104,7 +104,8 @@ data class CheckEncryptionContract(
 data class LinearizeCheckContract(
     val isLinearized: Boolean,
     val pageCount: Int,
-    val verificationStatus: String
+    val verificationStatus: String,
+    val headerStatus: String = "NO_HEADER"
 ) : OperationContract
 
 /**
@@ -381,5 +382,6 @@ data class ReflowDocumentContract(
     val sections: List<ReflowSectionContract>,
     val bookmarks: List<OutlineBookmarkContract>,
     val isScannedOnly: Boolean,
-    val totalPages: Int
+    val totalPages: Int,
+    val pageLabels: Map<Int, String> = emptyMap()
 ) : OperationContract
