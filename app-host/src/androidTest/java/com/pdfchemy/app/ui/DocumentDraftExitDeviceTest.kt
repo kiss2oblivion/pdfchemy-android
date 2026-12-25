@@ -15,7 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -110,7 +110,12 @@ class DocumentDraftExitDeviceTest {
             if (tool == Tool.ORGANIZER) edit.performClick() else edit.performTouchInput { click(center) }
             if (tool == Tool.FORM_BUILDER) {
                 val name = app.getString(R.string.form_builder_field_name_label)
-                compose.onNode(hasSetTextAction() and hasText(name)).performTextInput("Customer")
+                // The canvas waits for a possible double tap before opening the placement dialog.
+                val nameInput = hasSetTextAction() and hasText(name)
+                compose.waitUntil(10_000) {
+                    compose.onAllNodes(nameInput).fetchSemanticsNodes().size == 1
+                }
+                compose.onNode(nameInput).performTextReplacement("Customer")
                 clickText(R.string.form_builder_action_add)
             }
 
