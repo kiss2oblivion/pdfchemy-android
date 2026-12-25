@@ -53,11 +53,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     internal val scanDraftPages = mutableStateOf<List<Bitmap>>(emptyList())
 
     internal fun clearScanDraft() {
-        val pages = scanDraftPages.value
+        // A final Compose frame or an export can still hold these bitmaps.
+        // Release the draft references and let Android reclaim them after the last user.
         scanDraftPages.value = emptyList()
-        pages.forEach { if (!it.isRecycled) it.recycle() }
     }
-
 
     class TrackedOutput(
         val uri: android.net.Uri,

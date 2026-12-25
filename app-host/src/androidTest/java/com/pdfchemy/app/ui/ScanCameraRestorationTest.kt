@@ -83,6 +83,23 @@ class ScanCameraRestorationTest {
             restoration.emulateSavedInstanceStateRestore()
             finishCapture()
             awaitPage(2, 2)
+
+            // Keep a reference like the previous draw frame while the selected page changes.
+            val pages = compose.runOnIdle { model.scanDraftPages.value.toList() }
+            check(pages.size == 2)
+            compose.onNodeWithText(app.getString(R.string.filter_original)).performClick()
+            compose.onNodeWithContentDescription(app.getString(R.string.desc_delete_scanned_page)).performClick()
+            awaitPage(1, 1)
+            compose.runOnIdle {
+                check(model.scanDraftPages.value.single() === pages.first())
+                check(pages.none { it.isRecycled })
+            }
+            compose.onNodeWithContentDescription(app.getString(R.string.desc_back)).performClick()
+            compose.runOnIdle {
+                check(model.scanDraftPages.value.isEmpty())
+                check(pages.none { it.isRecycled })
+            }
+            compose.waitForIdle()
         } finally {
             compose.runOnUiThread { store.clear() }
         }

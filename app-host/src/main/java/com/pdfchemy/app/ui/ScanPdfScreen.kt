@@ -31,6 +31,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix as ComposeColorMatrix
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -82,6 +84,10 @@ fun ScanPdfScreen(
     var showPageEditor by remember { mutableStateOf(false) }
 
     val selectedBitmap = scannedBitmaps.getOrNull(selectedIndex)
+    // Render the filter directly. A previous frame can still be drawing any published page.
+    val previewFilter = remember(currentFilter) {
+        scanFilterMatrix(currentFilter)?.let { ColorFilter.colorMatrix(ComposeColorMatrix(it.array)) }
+    }
     var cropLeft by remember(selectedIndex, selectedBitmap) { mutableFloatStateOf(0f) }
     var cropTop by remember(selectedIndex, selectedBitmap) { mutableFloatStateOf(0f) }
     var cropRight by remember(selectedIndex, selectedBitmap) { mutableFloatStateOf(0f) }
@@ -131,11 +137,9 @@ fun ScanPdfScreen(
                         decoded.add(requireNotNull(decodeBoundedBitmap(context, uri)))
                     }
                 }
-                val previous = scannedBitmaps
                 scannedBitmaps = decoded
                 selectedIndex = 0
                 accepted = true
-                previous.forEach { if (!it.isRecycled) it.recycle() }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -475,37 +479,10 @@ fun ScanPdfScreen(
                         .background(Color.Black.copy(alpha = 0.05f)),
                     contentAlignment = Alignment.Center
                 ) {
-                    val currentBmp = scannedBitmaps.getOrNull(selectedIndex)
-                    var previewFiltered by remember { mutableStateOf<Bitmap?>(null) }
-
-                    LaunchedEffect(currentBmp, currentFilter) {
-                        if (currentBmp != null) {
-                            val oldPreview = previewFiltered
-                            val filtered = kotlinx.coroutines.withContext(Dispatchers.Default) {
-                                applyScanFilter(currentBmp, currentFilter)
-                            }
-                            previewFiltered = filtered
-                            if (oldPreview != null && oldPreview != currentBmp && !oldPreview.isRecycled) {
-                                oldPreview.recycle()
-                            }
-                        } else {
-                            previewFiltered = null
-                        }
-                    }
-
-                    DisposableEffect(Unit) {
-                        onDispose {
-                            val p = previewFiltered
-                            if (p != null && !p.isRecycled && !scannedBitmaps.contains(p)) {
-                                p.recycle()
-                            }
-                        }
-                    }
-
-                    val displayBmp = previewFiltered ?: currentBmp
-                    if (displayBmp != null) {
+                    if (selectedBitmap != null) {
                         Image(
-                            bitmap = displayBmp.asImageBitmap(),
+                            bitmap = selectedBitmap.asImageBitmap(),
+                            colorFilter = previewFilter,
                             contentDescription = null,
                             modifier = Modifier.fillMaxSize(),
                             contentScale = ContentScale.Fit
@@ -567,11 +544,9 @@ fun ScanPdfScreen(
                         }
                         IconButton(
                             onClick = {
-                                val removed = scannedBitmaps.getOrNull(selectedIndex)
                                 val remaining = scannedBitmaps.filterIndexed { i, _ -> i != selectedIndex }
                                 scannedBitmaps = remaining
                                 selectedIndex = selectedIndex.coerceIn(0, (remaining.size - 1).coerceAtLeast(0))
-                                if (removed != null && !removed.isRecycled) removed.recycle()
                             },
                             modifier = Modifier.size(32.dp)
                         ) {
@@ -692,34 +667,10 @@ fun ScanPdfScreen(
 
     if (showPageEditor && selectedBitmap != null) {
         val margins = ScanPageEditor.CropMargins(cropLeft, cropTop, cropRight, cropBottom)
-        val editedPreview by produceState<Bitmap?>(
-            initialValue = null,
-            selectedBitmap,
-            currentFilter,
-            cropLeft,
-            cropTop,
-            cropRight,
-            cropBottom,
-            editRotation
-        ) {
-            var owned: Bitmap? = null
-            try {
-                owned = withContext(Dispatchers.Default) {
-                    val filtered = applyScanFilter(selectedBitmap, currentFilter)
-                    val transformed = try {
-                        ScanPageEditor.transform(filtered, margins, editRotation)
-                    } catch (error: Exception) {
-                        if (filtered != selectedBitmap && !filtered.isRecycled) filtered.recycle()
-                        throw error
-                    }
-                    if (filtered != selectedBitmap && filtered != transformed && !filtered.isRecycled) filtered.recycle()
-                    transformed
-                }
-                value = owned
-                kotlinx.coroutines.awaitCancellation()
-            } finally {
-                value = null
-                if (owned != null && owned != selectedBitmap && !owned.isRecycled) owned.recycle()
+        val editedPreview by produceState<Bitmap?>(null, selectedBitmap, margins, editRotation) {
+            value = null
+            value = withContext(Dispatchers.Default) {
+                ScanPageEditor.transform(selectedBitmap, margins, editRotation)
             }
         }
         AlertDialog(
@@ -729,7 +680,12 @@ fun ScanPdfScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Box(modifier = Modifier.fillMaxWidth().height(180.dp), contentAlignment = Alignment.Center) {
                         editedPreview?.let {
-                            Image(it.asImageBitmap(), contentDescription = stringResource(R.string.desc_scan_edit_preview), contentScale = ContentScale.Fit)
+                            Image(
+                                bitmap = it.asImageBitmap(),
+                                contentDescription = stringResource(R.string.desc_scan_edit_preview),
+                                colorFilter = previewFilter,
+                                contentScale = ContentScale.Fit
+                            )
                         } ?: CircularProgressIndicator()
                     }
                     Text(stringResource(R.string.scan_manual_edit_note), style = MaterialTheme.typography.bodySmall)
@@ -754,7 +710,6 @@ fun ScanPdfScreen(
                                     ScanPageEditor.transform(selectedBitmap, margins, editRotation)
                                 }
                                 scannedBitmaps = scannedBitmaps.toMutableList().also { it[selectedIndex] = updated }
-                                if (updated != selectedBitmap && !selectedBitmap.isRecycled) selectedBitmap.recycle()
                                 showPageEditor = false
                             } catch (_: Exception) {
                                 viewModel.notifyError(context.getString(R.string.error_scan_failed))
@@ -779,50 +734,32 @@ fun ScanPdfScreen(
     }
 }
 
+private fun scanFilterMatrix(filter: ScanFilterMode): ColorMatrix? = when (filter) {
+    ScanFilterMode.ORIGINAL -> null
+    ScanFilterMode.GRAYSCALE -> ColorMatrix().apply { setSaturation(0f) }
+    ScanFilterMode.MAGIC_COLOR -> ColorMatrix(
+        floatArrayOf(
+            1.2f, 0f, 0f, 0f, -10f,
+            0f, 1.2f, 0f, 0f, -10f,
+            0f, 0f, 1.2f, 0f, -10f,
+            0f, 0f, 0f, 1f, 0f
+        )
+    )
+    ScanFilterMode.BLACK_AND_WHITE -> ColorMatrix(
+        floatArrayOf(
+            1.5f, 1.5f, 1.5f, 0f, -160f,
+            1.5f, 1.5f, 1.5f, 0f, -160f,
+            1.5f, 1.5f, 1.5f, 0f, -160f,
+            0f, 0f, 0f, 1f, 0f
+        )
+    )
+}
+
 fun applyScanFilter(src: Bitmap, filter: ScanFilterMode): Bitmap {
-    return when (filter) {
-        ScanFilterMode.ORIGINAL -> src
-        ScanFilterMode.GRAYSCALE -> {
-            val bmp = createBitmap(src.width, src.height)
-            val canvas = android.graphics.Canvas(bmp)
-            val paint = Paint()
-            val cm = ColorMatrix().apply { setSaturation(0f) }
-            paint.colorFilter = ColorMatrixColorFilter(cm)
-            canvas.drawBitmap(src, 0f, 0f, paint)
-            bmp
-        }
-        ScanFilterMode.MAGIC_COLOR -> {
-            val bmp = createBitmap(src.width, src.height)
-            val canvas = android.graphics.Canvas(bmp)
-            val paint = Paint()
-            val cm = ColorMatrix(
-                floatArrayOf(
-                    1.2f, 0f, 0f, 0f, -10f,
-                    0f, 1.2f, 0f, 0f, -10f,
-                    0f, 0f, 1.2f, 0f, -10f,
-                    0f, 0f, 0f, 1f, 0f
-                )
-            )
-            paint.colorFilter = ColorMatrixColorFilter(cm)
-            canvas.drawBitmap(src, 0f, 0f, paint)
-            bmp
-        }
-        ScanFilterMode.BLACK_AND_WHITE -> {
-            val bmp = createBitmap(src.width, src.height)
-            val canvas = android.graphics.Canvas(bmp)
-            val paint = Paint()
-            val cm = ColorMatrix(
-                floatArrayOf(
-                    1.5f, 1.5f, 1.5f, 0f, -160f,
-                    1.5f, 1.5f, 1.5f, 0f, -160f,
-                    1.5f, 1.5f, 1.5f, 0f, -160f,
-                    0f, 0f, 0f, 1f, 0f
-                )
-            )
-            paint.colorFilter = ColorMatrixColorFilter(cm)
-            canvas.drawBitmap(src, 0f, 0f, paint)
-            bmp
-        }
+    val matrix = scanFilterMatrix(filter) ?: return src
+    val paint = Paint().apply { colorFilter = ColorMatrixColorFilter(matrix) }
+    return createBitmap(src.width, src.height).also { bitmap ->
+        android.graphics.Canvas(bitmap).drawBitmap(src, 0f, 0f, paint)
     }
 }
 

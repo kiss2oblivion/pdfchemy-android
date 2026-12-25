@@ -12,6 +12,41 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class ScanPageEditorTest {
     @Test
+    fun exportFiltersUseOriginalPixelsWithoutRecyclingTheDraft() {
+        val source = Bitmap.createBitmap(2, 1, Bitmap.Config.ARGB_8888)
+        val color = Color.rgb(100, 50, 25)
+        source.setPixel(0, 0, color)
+        source.setPixel(1, 0, Color.BLACK)
+        try {
+            assertSame(source, applyScanFilter(source, ScanFilterMode.ORIGINAL))
+            for (filter in listOf(ScanFilterMode.MAGIC_COLOR, ScanFilterMode.BLACK_AND_WHITE, ScanFilterMode.GRAYSCALE)) {
+                val result = applyScanFilter(source, filter)
+                try {
+                    val pixel = result.getPixel(0, 0)
+                    when (filter) {
+                        ScanFilterMode.MAGIC_COLOR -> assertEquals(Color.rgb(110, 50, 20), pixel)
+                        ScanFilterMode.BLACK_AND_WHITE -> {
+                            assertTrue(Color.red(pixel) in 102..103)
+                            assertEquals(Color.BLACK, result.getPixel(1, 0))
+                        }
+                        ScanFilterMode.GRAYSCALE -> {
+                            assertEquals(Color.red(pixel), Color.green(pixel))
+                            assertEquals(Color.red(pixel), Color.blue(pixel))
+                            assertTrue(Color.red(pixel) in 58..60)
+                        }
+                        else -> error("Unexpected filter")
+                    }
+                } finally {
+                    result.recycle()
+                }
+                assertEquals(color, source.getPixel(0, 0))
+            }
+        } finally {
+            source.recycle()
+        }
+    }
+
+    @Test
     fun cropAndQuarterTurnPreserveExpectedGeometryAndPixels() {
         val source = Bitmap.createBitmap(100, 80, Bitmap.Config.ARGB_8888)
         source.eraseColor(Color.RED)
