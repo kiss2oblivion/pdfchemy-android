@@ -5,8 +5,8 @@ import android.net.Uri
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.lifecycle.ViewModelStore
@@ -43,7 +43,7 @@ class DocumentReplacementDeviceTest {
     }
 
     private fun waitForText(text: String) {
-        compose.waitUntil(60_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(60_000) { compose.onNodeWithText(text).isDisplayed() }
         compose.onNodeWithText(text).assertIsDisplayed()
     }
 
@@ -71,11 +71,14 @@ class DocumentReplacementDeviceTest {
                     }
                 }
             }
+            // The scanning dialog can show the filename before the reader publishes its content.
+            if (!editor) waitForText("First document")
             waitForText(first.name)
             compose.runOnIdle { source.value = Uri.fromFile(second) }
+            if (!editor) waitForText("Second document")
             waitForText(second.name)
             val save = app.getString(R.string.save)
-            waitForText(if (editor) save else "Second document")
+            if (editor) waitForText(save)
             compose.runOnIdle { source.value = Uri.fromFile(missing) }
             if (editor) {
                 waitForText(app.getString(R.string.editor_load_failed_msg))
