@@ -509,7 +509,7 @@
 <string name="desc_add_camera_page">Add camera page</string>
 <string name="action_crop_rotate_scan">Crop and Rotate Page</string>
 <string name="desc_scan_edit_preview">Edited scan preview</string>
-<string name="scan_manual_edit_note">Local capture uses manual crop and rotation; it does not claim automatic perspective correction.</string>
+<string name="scan_manual_edit_note">Crop and rotate camera images manually. Automatic perspective correction is available with Smart Scan.</string>
 <string name="scan_crop_margin_left">Crop left: %1$d%%</string>
 <string name="scan_crop_margin_top">Crop top: %1$d%%</string>
 <string name="scan_crop_margin_right">Crop right: %1$d%%</string>
@@ -1250,7 +1250,7 @@
     <string name="pki_keystore_remove">Clear Keystore</string>
     <string name="pki_keystore_password">Keystore Password</string>
     <string name="pki_ephemeral_notice">Without an imported keystore, PDFchemy creates a temporary self-signed RSA-2048 certificate. It does not establish a trusted identity.</string>
-    <string name="pki_trust_boundary">Trust boundary: imported RSA keys and certificate chains are embedded, but chain trust is not validated. Signing time comes from this device. Trusted timestamps, revocation/DSS material, long-term validation, and ECDSA are not currently provided.</string>
+    <string name="pki_trust_boundary">The imported RSA key signs the document. The certificate chain is embedded without checking its trust. Signing time comes from this device. Trusted timestamps, revocation data, DSS, long-term validation and ECDSA are unavailable.</string>
     <string name="pki_signer_name">Signer Name</string>
     <string name="pki_reason">Reason</string>
     <string name="pki_location">Location</string>
