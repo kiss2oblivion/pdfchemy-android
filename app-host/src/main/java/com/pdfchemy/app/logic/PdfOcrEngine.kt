@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 
 import com.pdfchemy.app.utils.AppLogger
+import com.pdfchemy.app.jail.OcrOptions
 
 object PdfOcrEngine {
 
@@ -11,11 +12,12 @@ object PdfOcrEngine {
         context: Context,
         sourceUri: Uri,
         destUri: Uri,
+        options: OcrOptions = OcrOptions(),
         onProgress: (current: Int, total: Int) -> Unit = { _, _ -> },
         onSaving: () -> Unit = {}
     ): Boolean {
         return try {
-            val contract = PdfGateway.executeOcr(context, sourceUri, destUri) { event ->
+            val contract = PdfGateway.executeOcr(context, sourceUri, destUri, options) { event ->
                 if (event.saving) onSaving() else onProgress(event.completed, event.total)
             }
             contract.success

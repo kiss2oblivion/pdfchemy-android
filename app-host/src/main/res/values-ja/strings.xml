@@ -474,11 +474,6 @@
 <string name="reflow_reader_subtitle">文字量の多いPDFをスマホ画面に最適化して快適に読書。</string>
 <string name="select_pdf_for_reading">PDFをリーダーで開く</string>
 <string name="menu_scan_document">書類をスキャン</string>
-<string name="menu_scan_document_desc">自動傾き補正・枠切り抜きと画質フィルターで紙文書をスキャン</string>
-<string name="scan_camera_headline">スマートドキュメントスキャナー</string>
-<string name="scan_camera_subtitle">書類にカメラを向けるだけ。輪郭検出、歪み補正、コントラスト最適化を自動実行。</string>
-<string name="action_start_camera_scan">カメラスキャン開始</string>
-<string name="action_import_from_gallery">ギャラリーから選択</string>
 <string name="filter_original">オリジナル</string>
 <string name="filter_magic_color">マジックカラー</string>
 <string name="filter_bw">白黒</string>
@@ -583,15 +578,11 @@
     <!-- Office Exporter Strings -->
 <string name="title_office_exporter">Office エクスポーター</string>
 <string name="banner_office_exporter_title">PDFをOffice形式に書き出し</string>
-<string name="banner_office_exporter_desc">完全オフラインでPDFを編集可能なWord、Excel、PowerPointに変換します。</string>
 <string name="step_select_pdf">1. PDFファイルを選択</string>
 <string name="btn_choose_pdf_file">PDFファイルを選択</string>
 <string name="tap_to_change_file">タップして別のファイルを選択</string>
 <string name="tap_to_browse">端末からPDFを選択</string>
 <string name="step_choose_format">2. Office形式を選択</string>
-<string name="info_word_export">段落、見出し、改ページをMicrosoft Word (.docx) 形式で書き出します。</string>
-<string name="info_excel_export">表構造や数値をMicrosoft Excel (.xlsx) スプレッドシートに抽出します。</string>
-<string name="info_pptx_export">各ページをスライド化し、タイトルや箇条書きを含むMicrosoft PowerPoint (.pptx) に変換します。</string>
 <string name="converting_to_office">Office形式に変換中…</string>
 <string name="btn_export_office_file">%1$s として書き出し</string>
 <string name="title_office_export_success">書き出し完了</string>
@@ -975,12 +966,10 @@
 
     <!-- Form Builder / AcroForm Authoring -->
     <string name="menu_form_builder">対話型フォーム作成</string>
-    <string name="menu_form_builder_desc">静的PDFをテキスト入力、チェックボックス、ドロップダウン付きの入力可能フォームに変換</string>
     <string name="form_builder_title">フォームフィールド作成</string>
     <string name="form_builder_tool_text">テキスト欄</string>
     <string name="form_builder_tool_checkbox">チェックボックス</string>
     <string name="form_builder_tool_dropdown">ドロップダウン</string>
-    <string name="form_builder_hint">ページをタップして対話型フィールドを配置</string>
     <string name="form_builder_field_name_label">フィールド名</string>
     <string name="form_builder_options_label">選択肢（カンマ区切り）</string>
     <string name="form_builder_default_value_label">初期値</string>
@@ -1140,12 +1129,10 @@
     <string name="btn_indent_bookmark">階層を下げる</string>
     <string name="btn_outdent_bookmark">階層を上げる</string>
     <string name="pki_dialog_title">PKI電子署名を適用</string>
-    <string name="pki_dialog_desc">文書に暗号署名を行い、真正性と改ざん検知を保証します。</string>
     <string name="pki_keystore_load">キーストアを読み込む (.p12 / .pfx)</string>
     <string name="pki_keystore_loaded">キーストア: %1$s</string>
     <string name="pki_keystore_remove">キーストアをクリア</string>
     <string name="pki_keystore_password">キーストアのパスワード</string>
-    <string name="pki_ephemeral_notice">端末上の一時的なRSA-2048証明書を使用しています。エンタープライズPKI適合性が必要な場合は、上記から.p12/.pfxキーストアを読み込んでください。</string>
     <string name="pki_signer_name">署名者名</string>
     <string name="pki_reason">理由</string>
     <string name="pki_location">場所</string>
@@ -1300,7 +1287,6 @@
     <string name="placeholder_example_mb">例: 1.5</string>
     <string name="markdown_stats_words_chars">%1$d 語 · %2$d 文字</string>
     <string name="metadata_clean_document">クリーンな文書 — 個人追跡メタデータは検出されませんでした。</string>
-    <string name="ocr_info_body">スキャン文書や文字を含む画像に、高精度な透明テキスト層を埋め込んでインデックス化します。新しい PDF 内のどこでも文字の選択、コピー、検索が可能になります。</string>
     <string name="select_pdf_extract_images">埋め込まれたすべての画像を抽出する PDF を選択してください。</string>
     <string name="custom_stamp_placeholder">例: 確認済、控え、社外秘</string>
     <string name="quick_fill_dialog_text_title">配置するテキスト</string>

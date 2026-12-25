@@ -38,15 +38,18 @@ diff --git a/tesseract4android/src/main/cpp/tesseract/CMakeLists.txt b/tesseract
 index e92f47b..a1f64e0 100644
 --- a/tesseract4android/src/main/cpp/tesseract/CMakeLists.txt
 +++ b/tesseract4android/src/main/cpp/tesseract/CMakeLists.txt
-@@ -93,8 +93,8 @@ if (${ANDROID_ABI} STREQUAL "armeabi-v7a")
+@@ -93,8 +93,10 @@ if (${ANDROID_ABI} STREQUAL "armeabi-v7a")
          PROPERTIES COMPILE_FLAGS -mfpu=neon)
  
      # Include cpu-features for runtime detection of NEON support
 -    include(AndroidNdkModules)
 -    android_ndk_import_module_cpufeatures()
-+    add_library(cpufeatures STATIC "${CMAKE_CURRENT_SOURCE_DIR}/cpufeatures/cpu-features.c")
-+    target_include_directories(cpufeatures PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/cpufeatures")
-     set(LIBRARY_CPU_FEATURES cpufeatures)
++    set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
++    set(BUILD_EXECUTABLE OFF CACHE BOOL "" FORCE)
++    set(ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
++    add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/cpu_features" "${CMAKE_CURRENT_BINARY_DIR}/cpu_features")
+-    set(LIBRARY_CPU_FEATURES cpufeatures)
++    set(LIBRARY_CPU_FEATURES ndk_compat)
  endif()
  
 diff --git a/tesseract4android/src/main/cpp/tesseract/tessbaseapi.cpp b/tesseract4android/src/main/cpp/tesseract/tessbaseapi.cpp

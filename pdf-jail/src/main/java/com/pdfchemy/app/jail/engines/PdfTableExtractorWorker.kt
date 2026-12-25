@@ -76,6 +76,14 @@ object PdfTableExtractorWorker {
         return finalCell
     }
 
+    /** Same positioned-word and column-gap analysis used by CSV extraction. */
+    internal fun extractRowsByPage(document: PDDocument): List<List<List<String>>> {
+        require(document.numberOfPages in 1..com.pdfchemy.app.security.SecurityLimits.MAX_OUTPUT_FILES) {
+            "No readable pages or page quota exceeded"
+        }
+        return (1..document.numberOfPages).map { extractPageRows(document, it) }
+    }
+
     private fun extractFromDocument(doc: PDDocument, pageIndex: Int? = null, safeMode: Boolean = true): Pair<String, Int> {
         val totalPages = doc.numberOfPages
         if (pageIndex != null) {

@@ -10,6 +10,7 @@ import android.os.ParcelFileDescriptor
 import com.pdfchemy.app.jail.HostOutputTransaction
 import com.pdfchemy.app.jail.IPdfJailService
 import com.pdfchemy.app.jail.IPdfJailStringCallback
+import com.pdfchemy.app.jail.OcrOptions
 import com.pdfchemy.app.jail.WorkerResponseValidator
 import com.pdfchemy.app.security.SecurityLimits
 import com.pdfchemy.app.utils.DocumentStager
@@ -200,10 +201,10 @@ object PdfGateway {
         }
 
     suspend fun executeOcr(context: Context, sourceUri: Uri, destUri: Uri,
-        onProgress: (OcrProgress) -> Unit): StandardOutputContract {
+        options: OcrOptions = OcrOptions(), onProgress: (OcrProgress) -> Unit): StandardOutputContract {
         var tracker: OcrProgressTracker? = null
         try {
-            return request(context, "OCR_PROCESS", listOf(sourceUri), listOf(destUri), "{}") {
+            return request(context, "OCR_PROCESS", listOf(sourceUri), listOf(destUri), options.toJson()) {
                 jail, token, staged, inputs, outputs, _, scratch, terminal ->
                 val current = OcrProgressTracker(token, SecurityLimits.MAX_OUTPUT_FILES)
                 tracker = current
@@ -222,7 +223,7 @@ object PdfGateway {
                         current.close(); terminal.onFailure(errorCode, errorMessage)
                     }
                 }
-                jail.executeOcr(token, inputs.single(), outputs.single(), staged.single().sha256,
+                jail.executeOcr(token, inputs.single(), outputs.single(), options.toJson(), staged.single().sha256,
                     staged.single().size, scratch, progress, result)
             } as StandardOutputContract
         } finally { tracker?.close() }

@@ -480,11 +480,6 @@
 <string name="reflow_reader_subtitle">Riorganizza il testo del PDF in un layout di lettura confortevole per smartphone.</string>
 <string name="select_pdf_for_reading">Apri PDF nel Lettore</string>
 <string name="menu_scan_document">Scansiona Documenti</string>
-<string name="menu_scan_document_desc">Cattura documenti con ritaglio automatico dei bordi e filtri di contrasto</string>
-<string name="scan_camera_headline">Scanner Intelligente di Documenti</string>
-<string name="scan_camera_subtitle">Inquadra documenti cartacei. Ritaglio automatico dei bordi, prospettiva corretta e contrasto nitido.</string>
-<string name="action_start_camera_scan">Avvia Scansione da Fotocamera</string>
-<string name="action_import_from_gallery">Importa dalla Galleria</string>
 <string name="filter_original">Originale</string>
 <string name="filter_magic_color">Colore Brillante</string>
 <string name="filter_bw">Bianco e Nero</string>
@@ -589,15 +584,11 @@
     <!-- Office Exporter Strings -->
 <string name="title_office_exporter">Esportatore Office</string>
 <string name="banner_office_exporter_title">Esporta PDF in Office</string>
-<string name="banner_office_exporter_desc">Converti il tuo PDF in file modificabili Word, Excel o PowerPoint 100%% offline.</string>
 <string name="step_select_pdf">1. Seleziona documento PDF</string>
 <string name="btn_choose_pdf_file">Scegli documento PDF</string>
 <string name="tap_to_change_file">Tocca per cambiare file</string>
 <string name="tap_to_browse">Tocca per sfogliare PDF dal dispositivo</string>
 <string name="step_choose_format">2. Scegli formato Office</string>
-<string name="info_word_export">Esporta paragrafi, intestazioni e interruzioni di pagina in un file Microsoft Word (.docx).</string>
-<string name="info_excel_export">Estrae tabelle e dati strutturati in un foglio di calcolo Microsoft Excel (.xlsx).</string>
-<string name="info_pptx_export">Trasforma le pagine in diapositive con titoli e punti elenco in Microsoft PowerPoint (.pptx).</string>
 <string name="converting_to_office">Conversione in Office…</string>
 <string name="btn_export_office_file">Esporta come %1$s</string>
 <string name="title_office_export_success">Esportazione completata</string>
@@ -979,12 +970,10 @@
 
     <!-- Form Builder / AcroForm Authoring -->
     <string name="menu_form_builder">Creazione Moduli Interattivi</string>
-    <string name="menu_form_builder_desc">Trasforma PDF statici in moduli compilabili con campi di testo, caselle e menu a discesa</string>
     <string name="form_builder_title">Generatore Campi Modulo</string>
     <string name="form_builder_tool_text">Campo Testo</string>
     <string name="form_builder_tool_checkbox">Casella di Controllo</string>
     <string name="form_builder_tool_dropdown">Menu a Discesa</string>
-    <string name="form_builder_hint">Tocca la pagina per inserire un campo interattivo</string>
     <string name="form_builder_field_name_label">Nome Campo</string>
     <string name="form_builder_options_label">Opzioni (separate da virgola)</string>
     <string name="form_builder_default_value_label">Valore Predefinito</string>
@@ -1146,12 +1135,10 @@
     <string name="btn_indent_bookmark">Aumenta rientro</string>
     <string name="btn_outdent_bookmark">Riduci rientro</string>
     <string name="pki_dialog_title">Applica firma digitale PKI</string>
-    <string name="pki_dialog_desc">Firma crittograficamente questo documento per verificarne autenticità e integrità contro manomissioni.</string>
     <string name="pki_keystore_load">Carica archivio chiavi (.p12 / .pfx)</string>
     <string name="pki_keystore_loaded">Archivio chiavi: %1$s</string>
     <string name="pki_keystore_remove">Cancella archivio chiavi</string>
     <string name="pki_keystore_password">Password dell\'archivio chiavi</string>
-    <string name="pki_ephemeral_notice">Utilizzo del certificato effimero RSA-2048 sul dispositivo. Carica un archivio .p12/.pfx per la conformità PKI aziendale.</string>
     <string name="pki_signer_name">Nome del firmatario</string>
     <string name="pki_reason">Motivo</string>
     <string name="pki_location">Luogo</string>
@@ -1306,7 +1293,6 @@
     <string name="placeholder_example_mb">es. 1.5</string>
     <string name="markdown_stats_words_chars">%1$d parole · %2$d caratteri</string>
     <string name="metadata_clean_document">Documento pulito — nessun metadato di tracciamento personale rilevato.</string>
-    <string name="ocr_info_body">I documenti scansionati e le immagini di testo verranno indicizzati con un livello di testo invisibile ad alta precisione. Potrai selezionare, copiare e cercare parole ovunque nel nuovo PDF.</string>
     <string name="select_pdf_extract_images">Seleziona un PDF per estrarre tutte le immagini incorporate.</string>
     <string name="custom_stamp_placeholder">es. REVISIONATO, COPIA, RISERVATO</string>
     <string name="quick_fill_dialog_text_title">Testo da inserire</string>

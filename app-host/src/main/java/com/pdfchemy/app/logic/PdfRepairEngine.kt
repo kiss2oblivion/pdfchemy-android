@@ -5,14 +5,22 @@ import android.net.Uri
 
 import com.pdfchemy.app.utils.AppLogger
 import com.pdfchemy.app.utils.FileUtils
-import org.json.JSONObject
-
 data class RepairDiagnostic(
     val hasValidHeader: Boolean = false,
     val hasValidEof: Boolean = false,
     val recoveredPages: Int = 0,
     val isEncrypted: Boolean = false,
-    val issueSummary: String = ""
+    val pageTreeReadable: Boolean = false,
+    val issueSummary: String = "",
+    val stageSummary: String = ""
+)
+
+data class RepairResult(
+    val sourcePages: Int,
+    val recoveredPages: Int,
+    val headerRestored: Boolean,
+    val eofRestored: Boolean,
+    val rebuildVerified: Boolean
 )
 
 object PdfRepairEngine {
@@ -41,7 +49,9 @@ object PdfRepairEngine {
                     hasValidEof = contract.hasValidEof,
                     recoveredPages = contract.recoveredPages,
                     isEncrypted = contract.isEncrypted,
-                    issueSummary = contract.issueSummary
+                    pageTreeReadable = contract.pageTreeReadable,
+                    issueSummary = contract.issueSummary,
+                    stageSummary = contract.stageSummary
                 )
             )
         } catch (e: Exception) {
@@ -54,7 +64,7 @@ object PdfRepairEngine {
         context: Context,
         sourcePdfUri: Uri,
         destPdfUri: Uri
-    ): Result<Int> {
+    ): Result<RepairResult> {
         try {
             val fileSize = FileUtils.getFileSize(context, sourcePdfUri)
             if (fileSize > 100 * 1024 * 1024) {
@@ -76,7 +86,13 @@ object PdfRepairEngine {
                 "Repaired Corrupted PDF"
             )
 
-            return Result.success(contract.recoveredPages)
+            return Result.success(RepairResult(
+                sourcePages = contract.sourcePages,
+                recoveredPages = contract.recoveredPages,
+                headerRestored = contract.headerRestored,
+                eofRestored = contract.eofRestored,
+                rebuildVerified = contract.rebuildVerified
+            ))
         } catch (e: Exception) {
             AppLogger.e("PdfRepairEngine: Error repairing PDF", e)
             return Result.failure(e)

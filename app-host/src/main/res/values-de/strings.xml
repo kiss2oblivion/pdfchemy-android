@@ -483,11 +483,6 @@
 <string name="reflow_reader_subtitle">Dichten PDF-Text in ein komfortables mobiles Leseformat umwandeln.</string>
 <string name="select_pdf_for_reading">PDF im Reader öffnen</string>
 <string name="menu_scan_document">Dokumente scannen</string>
-<string name="menu_scan_document_desc">Dokumente mit automatischer Randerkennung und Kontrastfiltern scannen</string>
-<string name="scan_camera_headline">Intelligenter Dokumenten-Scanner</string>
-<string name="scan_camera_subtitle">Kamera auf Papierdokumente richten. Ränder werden automatisch zugeschnitten und optimiert.</string>
-<string name="action_start_camera_scan">Kamera-Scan starten</string>
-<string name="action_import_from_gallery">Aus Galerie importieren</string>
 <string name="filter_original">Original</string>
 <string name="filter_magic_color">Farboptimiert</string>
 <string name="filter_bw">Schwarzweiß</string>
@@ -592,15 +587,11 @@
     <!-- Office Exporter Strings -->
 <string name="title_office_exporter">Office-Exporter</string>
 <string name="banner_office_exporter_title">PDF in Office exportieren</string>
-<string name="banner_office_exporter_desc">Konvertieren Sie Ihre PDF in bearbeitbare Word-, Excel- oder PowerPoint-Dateien – 100%% offline.</string>
 <string name="step_select_pdf">1. PDF-Dokument auswählen</string>
 <string name="btn_choose_pdf_file">PDF-Dokument auswählen</string>
 <string name="tap_to_change_file">Tippen, um andere Datei zu wählen</string>
 <string name="tap_to_browse">Tippen, um PDF vom Gerät auszuwählen</string>
 <string name="step_choose_format">2. Office-Format wählen</string>
-<string name="info_word_export">Exportiert Absätze, Überschriften und Seitenumbrüche in eine Microsoft Word (.docx)-Datei.</string>
-<string name="info_excel_export">Extrahiert strukturierte Tabellen und Zeilen in eine Microsoft Excel (.xlsx)-Tabelle.</string>
-<string name="info_pptx_export">Wandelt Seiten in Präsentationsfolien mit Titeln und Aufzählungszeichen in Microsoft PowerPoint (.pptx) um.</string>
 <string name="converting_to_office">Konvertiere in Office…</string>
 <string name="btn_export_office_file">Als %1$s exportieren</string>
 <string name="title_office_export_success">Export abgeschlossen</string>
@@ -984,12 +975,10 @@
 
     <!-- Form Builder / AcroForm Authoring -->
     <string name="menu_form_builder">Interaktiver Formular-Editor</string>
-    <string name="menu_form_builder_desc">Statische PDFs in ausfüllbare Formulare mit Textfeldern, Kontrollkästchen und Dropdowns umwandeln</string>
     <string name="form_builder_title">Formularfeld-Editor</string>
     <string name="form_builder_tool_text">Textfeld</string>
     <string name="form_builder_tool_checkbox">Kontrollkästchen</string>
     <string name="form_builder_tool_dropdown">Dropdown-Menü</string>
-    <string name="form_builder_hint">Tippen Sie auf die Seite, um ein Feld einzufügen</string>
     <string name="form_builder_field_name_label">Feldname</string>
     <string name="form_builder_options_label">Optionen (kommagetrennt)</string>
     <string name="form_builder_default_value_label">Standardwert</string>
@@ -1151,12 +1140,10 @@
     <string name="btn_indent_bookmark">Einrücken</string>
     <string name="btn_outdent_bookmark">Ausrücken</string>
     <string name="pki_dialog_title">Digitale PKI-Signatur anwenden</string>
-    <string name="pki_dialog_desc">Signieren Sie dieses Dokument kryptografisch, um Echtheit und Manipulationsschutz nachzuweisen.</string>
     <string name="pki_keystore_load">Schlüsselspeicher laden (.p12 / .pfx)</string>
     <string name="pki_keystore_loaded">Schlüsselspeicher: %1$s</string>
     <string name="pki_keystore_remove">Schlüsselspeicher entfernen</string>
     <string name="pki_keystore_password">Schlüsselspeicher-Passwort</string>
-    <string name="pki_ephemeral_notice">Verwendet ein temporäres geräteinternes RSA-2048-Zertifikat. Laden Sie oben einen .p12/.pfx-Keystore für unternehmenskonforme PKI-Signaturen.</string>
     <string name="pki_signer_name">Name des Unterzeichners</string>
     <string name="pki_reason">Grund</string>
     <string name="pki_location">Ort</string>
@@ -1311,7 +1298,6 @@
     <string name="placeholder_example_mb">z. B. 1.5</string>
     <string name="markdown_stats_words_chars">%1$d Wörter · %2$d Zeichen</string>
     <string name="metadata_clean_document">Sauberes Dokument — keine persönlichen Tracking-Metadaten erkannt.</string>
-    <string name="ocr_info_body">Gescannte Dokumente und Textbilder werden mit einer unsichtbaren, hochpräzisen Textebene indiziert. Sie können im neuen PDF überall Wörter markieren, kopieren und suchen.</string>
     <string name="select_pdf_extract_images">Wählen Sie eine PDF-Datei aus, um alle eingebetteten Bilder zu extrahieren.</string>
     <string name="custom_stamp_placeholder">z. B. GEPRÜFT, KOPIE, VERTRAULICH</string>
     <string name="quick_fill_dialog_text_title">Einzufügender Text</string>

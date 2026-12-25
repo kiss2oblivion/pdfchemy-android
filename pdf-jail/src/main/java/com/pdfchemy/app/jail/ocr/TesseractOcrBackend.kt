@@ -4,7 +4,9 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.RectF
 import com.googlecode.tesseract.android.TessBaseAPI
+import com.pdfchemy.app.jail.OcrOptions
 import java.io.ByteArrayOutputStream
+import java.security.MessageDigest
 
 /**
  * Production Tesseract-based OcrBackend.
@@ -18,19 +20,27 @@ class TesseractOcrBackend(
 ) : OcrBackend {
 
     companion object {
-        const val DEFAULT_LANGUAGE = "eng"
+        const val DEFAULT_LANGUAGE = OcrOptions.DEFAULT_LANGUAGE
         const val MAX_MODEL_BYTES = 30 * 1024 * 1024 // 30 MiB security bound
+        private val MODEL_SHA256 = mapOf(
+            "eng" to "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2",
+            "deu" to "19d219bbb6672c869d20a9636c6816a81eb9a71796cb93ebe0cb1530e2cdb22d",
+            "fra" to "ced037562e8c80c13122dece28dd477d399af80911a28791a66a63ac1e3445ca",
+            "ron" to "9adfde6b51ba4b97efd10ea37c3070fd3fc2bad7815e81f5c3c198cd96216cc9",
+            "rus" to "e16e5e036cce1d9ec2b00063cf8b54472625b9e14d893a169e2b0dedeb4df225",
+            "spa" to "6f2e04d02774a18f01bed44b1111f2cd7f3ba7ac9dc4373cd3f898a40ea6b464"
+        )
 
-        // Trusted and privately held within the isolated worker process
+        // Cache only one reviewed asset to bound native-worker heap growth when languages change.
         @Volatile
-        private var cachedModelData: ByteArray? = null
+        private var cachedModel: Pair<String, ByteArray>? = null
         private val lock = Any()
 
         fun getOrLoadModelData(context: Context, language: String): ByteArray {
-            check(language == DEFAULT_LANGUAGE) { "Untrusted/unsupported language: $language" }
-            cachedModelData?.let { return it }
+            check(language in OcrOptions.SUPPORTED_LANGUAGES) { "Untrusted/unsupported language: $language" }
+            cachedModel?.takeIf { it.first == language }?.second?.let { return it }
             synchronized(lock) {
-                cachedModelData?.let { return it }
+                cachedModel?.takeIf { it.first == language }?.second?.let { return it }
                 val assetPath = "tessdata/$language.traineddata"
                 val output = ByteArrayOutputStream()
                 val chunk = ByteArray(8192)
@@ -48,7 +58,10 @@ class TesseractOcrBackend(
                 }
                 val bytes = output.toByteArray()
                 check(bytes.isNotEmpty()) { "Tessdata model buffer is empty: $assetPath" }
-                cachedModelData = bytes
+                val actualHash = MessageDigest.getInstance("SHA-256").digest(bytes)
+                    .joinToString("") { "%02x".format(it) }
+                check(actualHash == MODEL_SHA256.getValue(language)) { "Tessdata model integrity mismatch: $language" }
+                cachedModel = language to bytes
                 return bytes
             }
         }

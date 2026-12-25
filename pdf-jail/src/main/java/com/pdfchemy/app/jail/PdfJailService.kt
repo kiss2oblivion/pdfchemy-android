@@ -222,12 +222,12 @@ class PdfJailService : Service() {
         }
 
         override fun executeOcr(operationId: Long, sourceFd: ParcelFileDescriptor?, targetFd: ParcelFileDescriptor?,
-            expectedSha256: String, expectedSize: Long, scratchBinder: IBinder?,
+            paramsJson: String, expectedSha256: String, expectedSize: Long, scratchBinder: IBinder?,
             progress: IPdfOcrProgressCallback?, callback: IPdfJailStringCallback) {
             submit(operationId, listOfNotNull(sourceFd), listOfNotNull(targetFd), listOf(expectedSha256),
-                listOf(expectedSize), "{}", callback, scratchBinder) {
+                listOf(expectedSize), paramsJson, callback, scratchBinder) {
                 require(sourceFd != null && targetFd != null && progress != null)
-                PdfOcrEngineWorker.createSearchablePdf(this@PdfJailService, sourceFd, targetFd) { completed, total, saving ->
+                PdfOcrEngineWorker.createSearchablePdf(this@PdfJailService, sourceFd, targetFd, paramsJson) { completed, total, saving ->
                     progress.onProgress(operationId, completed, total, saving)
                 }
             }
@@ -408,7 +408,7 @@ class PdfJailService : Service() {
             "REPAIR_DIAGNOSE" -> com.pdfchemy.app.jail.engines.PdfRepairEngineWorker.diagnose(sourceFd!!)
             "REPAIR_APPLY" -> com.pdfchemy.app.jail.engines.PdfRepairEngineWorker.repair(sourceFd!!, targetFd!!)
             "NUP_GENERATE" -> com.pdfchemy.app.jail.engines.PdfNUpEngineWorker.generateNUpPdf(sourceFd!!, targetFd!!, paramsJson)
-            "OCR_PROCESS" -> com.pdfchemy.app.jail.engines.PdfOcrEngineWorker.createSearchablePdf(this@PdfJailService, sourceFd!!, targetFd!!)
+            "OCR_PROCESS" -> com.pdfchemy.app.jail.engines.PdfOcrEngineWorker.createSearchablePdf(this@PdfJailService, sourceFd!!, targetFd!!, paramsJson)
             "SIGNATURE_APPLY" -> error("Signature images require a verified extra descriptor")
             "SIGNATURE_DIGITAL" -> com.pdfchemy.app.jail.engines.SignatureEngineWorker.applyDigitalSignature(sourceFd!!, targetFd!!, paramsJson)
             "PDF_TO_EPUB" -> {

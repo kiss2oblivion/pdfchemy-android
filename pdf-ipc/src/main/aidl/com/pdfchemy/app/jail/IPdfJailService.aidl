@@ -113,6 +113,7 @@ interface IPdfJailService {
         long operationId,
         in ParcelFileDescriptor sourceFd,
         in ParcelFileDescriptor targetFd,
+        String paramsJson,
         String expectedSha256,
         long expectedSize,
         IBinder scratchBinder,

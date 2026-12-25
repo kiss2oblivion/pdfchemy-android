@@ -7,6 +7,12 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.core.graphics.createBitmap
 
+enum class VisualDiffStatus {
+    IDENTICAL,
+    DIFFERENT,
+    UNKNOWN
+}
+
 data class PageDiffResult(
     val pageIndex: Int,
     val diffPercent: Float,
@@ -15,8 +21,17 @@ data class PageDiffResult(
     val textRemovedLines: List<String>,
     val doc1PageIndex: Int? = pageIndex,
     val doc2PageIndex: Int? = pageIndex,
-    val alignmentLabel: String = ""
-)
+    val alignmentLabel: String = "",
+    val visualDiffStatus: VisualDiffStatus = if (diffPercent < 0.05f) VisualDiffStatus.IDENTICAL else VisualDiffStatus.DIFFERENT,
+    val textDiffTruncated: Boolean = false
+) {
+    fun isIdentical(): Boolean = visualDiffStatus == VisualDiffStatus.IDENTICAL &&
+        !textDiffTruncated &&
+        textAddedLines.isEmpty() &&
+        textRemovedLines.isEmpty() &&
+        doc1PageIndex != null &&
+        doc2PageIndex != null
+}
 
 data class DocumentDiffSummary(
     val totalPagesDoc1: Int,
@@ -32,6 +47,18 @@ object PdfDiffEngine {
         val doc1PageIndex: Int?,
         val doc2PageIndex: Int?,
         val similarity: Float
+    )
+
+    internal data class VisualDiffResult(
+        val diffPercent: Float,
+        val bitmap: Bitmap?,
+        val status: VisualDiffStatus
+    )
+
+    internal data class TextDiffResult(
+        val added: List<String>,
+        val removed: List<String>,
+        val truncated: Boolean
     )
 
     suspend fun compareDocuments(context: Context, uri1: Uri, uri2: Uri): DocumentDiffSummary {
@@ -62,15 +89,15 @@ object PdfDiffEngine {
                     val lines1 = if (p1 != null) texts1.getOrNull(p1)?.lines()?.map(String::trim)?.filter(String::isNotBlank).orEmpty() else emptyList()
                     val lines2 = if (p2 != null) texts2.getOrNull(p2)?.lines()?.map(String::trim)?.filter(String::isNotBlank).orEmpty() else emptyList()
 
-                    val (added, removed) = computeLineDiff(lines1, lines2)
+                    val textDiff = computeLineDiff(lines1, lines2)
                     val visual = if (bmp1 != null && bmp2 != null) {
                         generateVisualDiff(bmp1, bmp2)
                     } else if (bmp1 == null && bmp2 != null) {
-                        100f to generateSinglePageTinted(bmp2, Color.argb(160, 46, 125, 50))
+                        VisualDiffResult(100f, generateSinglePageTinted(bmp2, Color.argb(160, 46, 125, 50)), VisualDiffStatus.DIFFERENT)
                     } else if (bmp1 != null && bmp2 == null) {
-                        100f to generateSinglePageTinted(bmp1, Color.argb(160, 198, 40, 40))
+                        VisualDiffResult(100f, generateSinglePageTinted(bmp1, Color.argb(160, 198, 40, 40)), VisualDiffStatus.DIFFERENT)
                     } else {
-                        100f to null
+                        VisualDiffResult(0f, null, VisualDiffStatus.UNKNOWN)
                     }
 
                     val label = when {
@@ -83,13 +110,15 @@ object PdfDiffEngine {
                     diffs.add(
                         PageDiffResult(
                             pageIndex = idx,
-                            diffPercent = visual.first,
-                            diffBitmap = visual.second,
-                            textAddedLines = added,
-                            textRemovedLines = removed,
+                            diffPercent = visual.diffPercent,
+                            diffBitmap = visual.bitmap,
+                            textAddedLines = textDiff.added,
+                            textRemovedLines = textDiff.removed,
                             doc1PageIndex = p1,
                             doc2PageIndex = p2,
-                            alignmentLabel = label
+                            alignmentLabel = label,
+                            visualDiffStatus = visual.status,
+                            textDiffTruncated = textDiff.truncated
                         )
                     )
                 } finally {
@@ -98,13 +127,7 @@ object PdfDiffEngine {
                 }
             }
 
-            val identical = diffs.count {
-                it.diffPercent < 0.05f &&
-                    it.textAddedLines.isEmpty() &&
-                    it.textRemovedLines.isEmpty() &&
-                    it.doc1PageIndex != null &&
-                    it.doc2PageIndex != null
-            }
+            val identical = diffs.count(PageDiffResult::isIdentical)
             completed = true
             return DocumentDiffSummary(texts1.size, texts2.size, identical, diffs.size - identical, diffs)
         } finally {
@@ -227,55 +250,70 @@ object PdfDiffEngine {
             null
         }
     }
-    private fun generateVisualDiff(bmp1: Bitmap, bmp2: Bitmap): Pair<Float, Bitmap?> {
+    internal fun generateVisualDiff(bmp1: Bitmap, bmp2: Bitmap): VisualDiffResult {
         return try {
-            val width = minOf(bmp1.width, bmp2.width)
-            val height = minOf(bmp1.height, bmp2.height)
+            val width1 = bmp1.width
+            val height1 = bmp1.height
+            val width2 = bmp2.width
+            val height2 = bmp2.height
+            com.pdfchemy.app.security.SecurityLimits.requirePixels(width1, height1)
+            com.pdfchemy.app.security.SecurityLimits.requirePixels(width2, height2)
+
+            // Compare on the union of both geometries. Any area present in only one
+            // rendering is a difference, even when the overlapping pixels match.
+            val width = maxOf(width1, width2)
+            val height = maxOf(height1, height2)
+            com.pdfchemy.app.security.SecurityLimits.requirePixels(width, height)
             val diffBmp = createBitmap(width, height)
 
             var diffPixelCount = 0
             val totalPixels = width * height
+            val pixels1 = IntArray(width1 * height1)
+            val pixels2 = IntArray(width2 * height2)
+            val diffPixels = IntArray(totalPixels)
 
-            val pixels1 = IntArray(width * height)
-            val pixels2 = IntArray(width * height)
-            val diffPixels = IntArray(width * height)
+            bmp1.getPixels(pixels1, 0, width1, 0, 0, width1, height1)
+            bmp2.getPixels(pixels2, 0, width2, 0, 0, width2, height2)
 
-            bmp1.getPixels(pixels1, 0, width, 0, 0, width, height)
-            bmp2.getPixels(pixels2, 0, width, 0, 0, width, height)
+            for (y in 0 until height) {
+                for (x in 0 until width) {
+                    val idx = y * width + x
+                    val inFirst = x < width1 && y < height1
+                    val inSecond = x < width2 && y < height2
+                    val c1 = if (inFirst) pixels1[y * width1 + x] else 0
+                    val c2 = if (inSecond) pixels2[y * width2 + x] else 0
+                    val different = !inFirst || !inSecond ||
+                        kotlin.math.abs(Color.alpha(c1) - Color.alpha(c2)) > 30 ||
+                        kotlin.math.abs(Color.red(c1) - Color.red(c2)) > 30 ||
+                        kotlin.math.abs(Color.green(c1) - Color.green(c2)) > 30 ||
+                        kotlin.math.abs(Color.blue(c1) - Color.blue(c2)) > 30
 
-            for (idx in 0 until totalPixels) {
-                val c1 = pixels1[idx]
-                val c2 = pixels2[idx]
-
-                val rDiff = kotlin.math.abs(Color.red(c1) - Color.red(c2))
-                val gDiff = kotlin.math.abs(Color.green(c1) - Color.green(c2))
-                val bDiff = kotlin.math.abs(Color.blue(c1) - Color.blue(c2))
-
-                if (rDiff > 30 || gDiff > 30 || bDiff > 30) {
-                    diffPixelCount++
-                    // Highlight modified pixel with vibrant magenta / red tint
-                    diffPixels[idx] = Color.argb(230, 235, 30, 100)
-                } else {
-                    // Muted grayscale background
-                    val gray = (Color.red(c2) + Color.green(c2) + Color.blue(c2)) / 3
-                    diffPixels[idx] = Color.argb(120, gray, gray, gray)
+                    if (different) {
+                        diffPixelCount++
+                        diffPixels[idx] = Color.argb(230, 235, 30, 100)
+                    } else {
+                        val gray = (Color.red(c2) + Color.green(c2) + Color.blue(c2)) / 3
+                        diffPixels[idx] = Color.argb(120, gray, gray, gray)
+                    }
                 }
             }
 
             diffBmp.setPixels(diffPixels, 0, width, 0, 0, width, height)
-            val percent = if (totalPixels > 0) (diffPixelCount.toFloat() / totalPixels.toFloat()) * 100f else 0f
-            Pair(percent, diffBmp)
-        } catch (e: Exception) {
-            Pair(0f, null)
+            val percent = (diffPixelCount.toFloat() / totalPixels.toFloat()) * 100f
+            val status = if (percent < 0.05f) VisualDiffStatus.IDENTICAL else VisualDiffStatus.DIFFERENT
+            VisualDiffResult(percent, diffBmp, status)
+        } catch (_: Exception) {
+            VisualDiffResult(0f, null, VisualDiffStatus.UNKNOWN)
         }
     }
 
-    private fun computeLineDiff(lines1: List<String>, lines2: List<String>): Pair<List<String>, List<String>> {
-        if (lines1.isEmpty()) return lines2 to emptyList<String>()
-        if (lines2.isEmpty()) return emptyList<String>() to lines1
-        if (lines1 == lines2) return emptyList<String>() to emptyList<String>()
+    internal fun computeLineDiff(lines1: List<String>, lines2: List<String>): TextDiffResult {
+        if (lines1.isEmpty()) return TextDiffResult(lines2, emptyList(), false)
+        if (lines2.isEmpty()) return TextDiffResult(emptyList(), lines1, false)
+        if (lines1 == lines2) return TextDiffResult(emptyList(), emptyList(), false)
 
         val maxLines = 600
+        val truncated = lines1.size > maxLines || lines2.size > maxLines
         val l1 = if (lines1.size > maxLines) lines1.take(maxLines) else lines1
         val l2 = if (lines2.size > maxLines) lines2.take(maxLines) else lines2
 
@@ -314,6 +352,6 @@ object PdfDiffEngine {
 
         added.reverse()
         removed.reverse()
-        return added to removed
+        return TextDiffResult(added, removed, truncated)
     }
 }

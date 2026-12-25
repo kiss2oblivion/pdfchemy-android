@@ -536,15 +536,26 @@ object WorkerResponseValidator {
             hasValidEof = obj.requireBoolean("hasValidEof"),
             recoveredPages = obj.requireInt("recoveredPages", min = 0, max = SecurityLimits.MAX_PAGE_COUNT),
             isEncrypted = obj.requireBoolean("isEncrypted"),
-            issueSummary = obj.requireString("issueSummary", maxLength = 1024)
+            pageTreeReadable = obj.requireBoolean("pageTreeReadable"),
+            issueSummary = obj.requireString("issueSummary", maxLength = 1024),
+            stageSummary = obj.requireString("stageSummary", maxLength = 1024)
         )
     }
 
     private fun parseRepairApply(root: Any?): RepairApplyContract {
         val obj = requireObject(root)
         require(obj.requireBoolean("success")) { "REPAIR_APPLY reported failure: success=false" }
-        val pages = obj.requireInt("recoveredPages", min = 0, max = SecurityLimits.MAX_PAGE_COUNT)
-        return RepairApplyContract(success = true, recoveredPages = pages)
+        val sourcePages = obj.requireInt("sourcePages", min = 0, max = SecurityLimits.MAX_PAGE_COUNT)
+        val pages = obj.requireInt("recoveredPages", min = 1, max = SecurityLimits.MAX_PAGE_COUNT)
+        require(obj.requireBoolean("rebuildVerified")) { "REPAIR_APPLY output was not reopened and verified" }
+        return RepairApplyContract(
+            success = true,
+            sourcePages = sourcePages,
+            recoveredPages = pages,
+            headerRestored = obj.requireBoolean("headerRestored"),
+            eofRestored = obj.requireBoolean("eofRestored"),
+            rebuildVerified = true
+        )
     }
 
     private fun parseDeskew(root: Any?): DeskewContract {

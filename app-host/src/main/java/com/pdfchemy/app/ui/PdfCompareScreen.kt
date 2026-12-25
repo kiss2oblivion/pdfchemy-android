@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.sp
 import com.pdfchemy.app.R
 import com.pdfchemy.app.logic.DocumentDiffSummary
 import com.pdfchemy.app.logic.PdfDiffEngine
+import com.pdfchemy.app.logic.VisualDiffStatus
 import com.pdfchemy.app.utils.FileUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -296,7 +297,12 @@ fun PdfCompareScreen(
                                 contentScale = ContentScale.Fit
                             )
                         } else {
-                            Text(stringResource(R.string.no_visual_diff_available), color = Color.Gray)
+                            val message = if (currentDiff?.visualDiffStatus == VisualDiffStatus.UNKNOWN) {
+                                R.string.visual_diff_unknown
+                            } else {
+                                R.string.visual_diff_preview_unavailable
+                            }
+                            Text(stringResource(message), color = Color.Gray)
                         }
                     } else {
                         // Text Changes Log
@@ -307,6 +313,9 @@ fun PdfCompareScreen(
                                 .verticalScroll(rememberScrollState()),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            if (currentDiff?.textDiffTruncated == true) {
+                                Text(stringResource(R.string.text_diff_truncated), color = Color(0xFFC62828), fontSize = 12.sp)
+                            }
                             if (currentDiff != null && (currentDiff.textAddedLines.isNotEmpty() || currentDiff.textRemovedLines.isNotEmpty())) {
                                 if (currentDiff.textAddedLines.isNotEmpty()) {
                                     Text(stringResource(R.string.label_added_lines), fontWeight = FontWeight.Bold, color = Color(0xFF2E7D32), fontSize = 13.sp)
@@ -321,7 +330,7 @@ fun PdfCompareScreen(
                                         Text("- $line", color = Color(0xFFB71C1C), fontSize = 12.sp, modifier = Modifier.background(Color(0xFFFFEBEE)).padding(4.dp).fillMaxWidth())
                                     }
                                 }
-                            } else {
+                            } else if (currentDiff?.textDiffTruncated != true) {
                                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                     Text(stringResource(R.string.no_text_changes_detected), color = Color.Gray)
                                 }

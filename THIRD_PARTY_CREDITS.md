@@ -79,18 +79,25 @@ Below is the exhaustive, complete record of every open-source library, engine, m
 
 ### [Tesseract4Android](https://github.com/adaptech-cz/Tesseract4Android) & [Tesseract OCR](https://github.com/tesseract-ocr/tesseract)
 * **Authors:** Robert Pösel, Adaptech s.r.o., Ray Smith, Google Inc. & Tesseract OCR Contributors
-* **Version:** `4.9.0` custom rebuild: Tesseract `5.5.4`, Leptonica `1.87.0`, libpng `1.6.59`, IJG libjpeg `9f`
+* **Version:** `4.9.0` custom rebuild: Tesseract `5.5.4`, Leptonica `1.88.0` development revision `c493a776e6bc6cfb1d8d15152a0b74f3d15b33fd` (unreleased and untagged; upstream `1.87.0-168-gc493a77`), libpng `1.6.59`, IJG libjpeg `10`
 * **Upstream Provenance:** Git tag `4.9.0`, commit `15c534717b1cb58261b58d4e4c1200c7f81f668c`
 * **License:** [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0)
 * **Usage in PDFchemy (Android):**
   * OCR runs inside the isolated worker (`pdf-jail`). The tracked source recipe and in-memory initialization patch retain the byte-buffer model contract; source revisions, build provenance and artifact hashes are in [native/](native/README.md).
-  * Vendored as `pdf-jail/libs/tesseract4android-4.9.0-inmemory.aar`, SHA-256 `ef7a618021f07d98bbebdc99884ffd7c0458e4b89b277f34227c26ab2b00909e`. Gradle verifies its pin before compilation. Native inventory and advisory checks run separately in CI. Component license texts are in [native/licenses](native/licenses); this software is based in part on the work of the Independent JPEG Group.
+  * Vendored as `pdf-jail/libs/tesseract4android-4.9.0-inmemory.aar`, SHA-256 `3729b830e83ec2f1e2b242f3c4a15ea73305c89d3cdce8323540aaa2e15ff614`. Gradle verifies its pin before compilation. Native inventory and advisory checks run separately in CI. Component license texts are in [native/licenses](native/licenses); this software is based in part on the work of the Independent JPEG Group.
 
-### [Tesseract OCR English Trained Data Model (`eng.traineddata`)](https://github.com/tesseract-ocr/tessdata)
+### [google/cpu_features `ndk_compat`](https://github.com/google/cpu_features)
+* **Authors:** Google LLC & cpu_features Contributors; Android Open Source Project compatibility code
+* **Version:** CMake project `0.11.0`, untagged main revision `4814778e45acc394b37ca0837441ad32a2305bb1`
+* **License:** Apache License 2.0; `ndk_compat` compatibility files also carry the BSD-style terms in the upstream LICENSE
+* **Usage in PDFchemy (Android):** Maintained CPU-feature detection for the custom 32-bit ARM Tesseract build, replacing the NDK legacy shim. The exact source and hashes are recorded by the native build receipt.
+
+### [Tesseract OCR Trained Data Models](https://github.com/tesseract-ocr/tessdata_fast)
 * **Authors:** Ray Smith & The Tesseract OCR Open Source Community
+* **Version:** `tessdata_fast` tag `4.1.0`; Android packages `eng`, `deu`, `fra`, `ron`, `rus`, and `spa`
 * **License:** [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0)
 * **Usage in PDFchemy (Android & Desktop):**
-  * Bundled offline neural OCR model enabling instantaneous character recognition without needing an internet connection or external downloads. In Android, model data is strictly bounded in memory and loaded once per isolated worker process.
+  * Bundled offline neural OCR models enable character recognition without internet access or external downloads. In Android, each model is strictly size-bounded, SHA-256 verified before use, and cached one language at a time within the isolated worker process. Desktop continues to use its existing English model.
 
 ### [Google ML Kit (Document Scanner)](https://developers.google.com/ml-kit)
 * **Authors:** Google LLC

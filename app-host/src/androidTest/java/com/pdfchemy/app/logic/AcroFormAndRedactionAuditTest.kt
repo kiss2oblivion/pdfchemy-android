@@ -109,6 +109,80 @@ class AcroFormAndRedactionAuditTest {
     }
 
     @Test
+    fun radioGroupsPersistSelectionAppearancesAndRotatedCropGeometry() = runBlocking {
+        val source = File(context.cacheDir, "radio_group_source.pdf")
+        PDDocument().use { document ->
+            val first = PDPage(PDRectangle.A4)
+            first.cropBox = PDRectangle(20f, 30f, 500f, 600f)
+            first.rotation = 90
+            val second = PDPage(PDRectangle.A4)
+            document.addPage(first)
+            document.addPage(second)
+            FileOutputStream(source).use { document.save(it) }
+        }
+        val fields = listOf(
+            InteractiveFieldSpec(0, "delivery", FormFieldType.RADIO, 0.10f, 0.20f, 0.06f, 0.04f, "email", listOf("email")),
+            InteractiveFieldSpec(0, "delivery", FormFieldType.RADIO, 0.10f, 0.30f, 0.06f, 0.04f, "", listOf("sms")),
+            InteractiveFieldSpec(1, "delivery", FormFieldType.RADIO, 0.20f, 0.20f, 0.06f, 0.04f, "", listOf("post"))
+        )
+        val output = File(context.cacheDir, "radio_group_output.pdf")
+        assertTrue(AcroFormEngine.createAcroFormWithFields(context, Uri.fromFile(source), Uri.fromFile(output), fields))
+        FileInputStream(output).use { input ->
+            PDDocument.load(input).use { document ->
+                val radio = document.documentCatalog.acroForm.getField("delivery") as com.tom_roush.pdfbox.pdmodel.interactive.form.PDRadioButton
+                assertEquals(listOf("email", "sms", "post"), radio.exportValues)
+                assertEquals("email", radio.valueAsString)
+                assertEquals(3, radio.widgets.size)
+                val exportValues = listOf("email", "sms", "post")
+                radio.widgets.forEachIndexed { index, widget ->
+                    val normal = widget.appearance.normalAppearance
+                    assertTrue(normal.isSubDictionary)
+                    val appearances = normal.subDictionary
+                    assertTrue(appearances.containsKey(com.tom_roush.pdfbox.cos.COSName.OFF))
+                    assertTrue(appearances.containsKey(com.tom_roush.pdfbox.cos.COSName.getPDFName(exportValues[index])))
+                    assertTrue(appearances.values.all { it.bBox.width > 0f && it.bBox.height > 0f })
+                    assertEquals(if (index == 0) exportValues[index] else "Off", widget.appearanceState.name)
+                    val page = widget.page
+                    assertNotNull(page)
+                    val crop = page.cropBox
+                    val rect = widget.rectangle
+                    assertTrue(rect.lowerLeftX >= crop.lowerLeftX && rect.upperRightX <= crop.upperRightX)
+                    assertTrue(rect.lowerLeftY >= crop.lowerLeftY && rect.upperRightY <= crop.upperRightY)
+                }
+                assertEquals(1, document.getPage(0).annotations.size + document.getPage(1).annotations.size - 2)
+            }
+        }
+        val extracted = AcroFormEngine.extractFields(context, Uri.fromFile(output))
+        assertEquals(1, extracted.size)
+        assertEquals(FormFieldType.RADIO, extracted.single().type)
+        assertEquals(0.10f, extracted.single().xRatio, 0.001f)
+        assertEquals(0.20f, extracted.single().yRatio, 0.001f)
+
+        val selected = File(context.cacheDir, "radio_group_selected.pdf")
+        assertTrue(AcroFormEngine.fillAndSaveForm(context, Uri.fromFile(output), Uri.fromFile(selected), mapOf("delivery" to "sms")))
+        FileInputStream(selected).use { input ->
+            PDDocument.load(input).use { document ->
+                val radio = document.documentCatalog.acroForm.getField("delivery") as com.tom_roush.pdfbox.pdmodel.interactive.form.PDRadioButton
+                assertEquals("sms", radio.valueAsString)
+            }
+        }
+    }
+
+    @Test
+    fun invalidDuplicateNonRadioNamesFailClosed() = runBlocking {
+        val source = File(context.cacheDir, "invalid_duplicate_source.pdf")
+        PDDocument().use { document ->
+            document.addPage(PDPage())
+            FileOutputStream(source).use { document.save(it) }
+        }
+        val duplicate = InteractiveFieldSpec(0, "duplicate", FormFieldType.TEXT)
+        assertFalse(AcroFormEngine.createAcroFormWithFields(
+            context, Uri.fromFile(source), Uri.fromFile(File(context.cacheDir, "invalid_duplicate_output.pdf")),
+            listOf(duplicate, duplicate)
+        ))
+    }
+
+    @Test
     fun testSearchRedactionTargetsRetainsInterWordSpaces() = runBlocking {
         val srcFile = File(context.cacheDir, "sample_redact_spaced.pdf")
         val doc = PDDocument()

@@ -5,7 +5,9 @@ import android.os.ParcelFileDescriptor
 import com.pdfchemy.app.logic.FormFieldType
 import com.pdfchemy.app.logic.FormFieldInfo
 import com.pdfchemy.app.logic.InteractiveFieldSpec
+import com.pdfchemy.app.logic.InteractiveFieldRules
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.cos.COSDictionary
 import com.tom_roush.pdfbox.cos.COSName
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDResources
@@ -263,6 +265,7 @@ object AcroFormEngineWorker {
         PDFBoxResourceLoader.init(context)
         var doc: PDDocument? = null
         return try {
+            InteractiveFieldRules.requireValid(fields)
             FileInputStream(sourceFd.fileDescriptor).use { inStream ->
                 doc = PDDocument.load(inStream, com.pdfchemy.app.jail.JailMemory.settings())
                 val document = doc ?: return false
@@ -283,8 +286,9 @@ object AcroFormEngineWorker {
                 acroForm.defaultAppearance = "/Helv 12 Tf 0 g"
 
                 val pageCount = document.numberOfPages
+                val radioGroups = mutableMapOf<String, PDRadioButton>()
                 for (spec in fields) {
-                    if (spec.pageIndex < 0 || spec.pageIndex >= pageCount) continue
+                    require(spec.pageIndex in 0 until pageCount) { "Invalid field page" }
                     val page = document.getPage(spec.pageIndex)
                     val cropBox = page.cropBox ?: page.mediaBox
                     val pw = cropBox.width
@@ -325,7 +329,7 @@ object AcroFormEngineWorker {
                     when (spec.type) {
                         FormFieldType.CHECKBOX -> {
                             val cb = PDCheckBox(acroForm)
-                            cb.partialName = spec.name
+                            cb.partialName = spec.name.trim()
                             val widget = cb.widgets.firstOrNull() ?: PDAnnotationWidget().also {
                                 cb.widgets = listOf(it)
                             }
@@ -342,7 +346,7 @@ object AcroFormEngineWorker {
                         }
                         FormFieldType.CHOICE -> {
                             val combo = PDComboBox(acroForm)
-                            combo.partialName = spec.name
+                            combo.partialName = spec.name.trim()
                             combo.defaultAppearance = "/Helv 12 Tf 0 g"
                             if (spec.options.isNotEmpty()) {
                                 combo.options = spec.options
@@ -361,10 +365,33 @@ object AcroFormEngineWorker {
                             }
                             acroForm.fields.add(combo)
                         }
-                        FormFieldType.RADIO -> throw UnsupportedOperationException("Radio group creation requires supported widget appearances")
+                        FormFieldType.RADIO -> {
+                            val groupName = spec.name.trim()
+                            val exportValue = spec.options.single()
+                            val radio = radioGroups.getOrPut(groupName) {
+                                PDRadioButton(acroForm).also { group ->
+                                    group.partialName = groupName
+                                    group.exportValues = fields.filter {
+                                        it.type == FormFieldType.RADIO && it.name.trim() == groupName
+                                    }.map { it.options.single() }
+                                    // A terminal field without /Kids is its own widget in PDFBox.
+                                    // Start with an explicit empty list so the field dictionary is
+                                    // never accidentally reused as its first radio-button widget.
+                                    group.widgets = emptyList()
+                                    acroForm.fields.add(group)
+                                }
+                            }
+                            val widget = PDAnnotationWidget()
+                            radio.widgets = radio.widgets + widget
+                            widget.rectangle = rect
+                            widget.page = page
+                            widget.isPrinted = true
+                            page.annotations.add(widget)
+                            setRadioWidgetAppearance(document, widget, exportValue, spec.defaultValue == exportValue)
+                        }
                         FormFieldType.SIGNATURE -> {
                             val sig = PDSignatureField(acroForm)
-                            sig.partialName = spec.name
+                            sig.partialName = spec.name.trim()
                             val widget = sig.widgets.firstOrNull() ?: PDAnnotationWidget().also {
                                 sig.widgets = listOf(it)
                             }
@@ -376,7 +403,7 @@ object AcroFormEngineWorker {
                         }
                         else -> {
                             val tf = PDTextField(acroForm)
-                            tf.partialName = spec.name
+                            tf.partialName = spec.name.trim()
                             tf.defaultAppearance = "/Helv 12 Tf 0 g"
                             val widget = tf.widgets.firstOrNull() ?: PDAnnotationWidget().also {
                                 tf.widgets = listOf(it)
@@ -393,6 +420,13 @@ object AcroFormEngineWorker {
                     }
                 }
 
+                for ((groupName, radio) in radioGroups) {
+                    val selected = fields.firstOrNull {
+                        it.type == FormFieldType.RADIO && it.name.trim() == groupName && it.defaultValue.isNotEmpty()
+                    }?.options?.single()
+                    radio.cosObject.setItem(COSName.V, COSName.getPDFName(selected ?: "Off"))
+                    radio.defaultValue = selected ?: "Off"
+                }
                 acroForm.setNeedAppearances(true)
                 acroForm.cosObject.setBoolean(COSName.NEED_APPEARANCES, true)
 
@@ -407,6 +441,57 @@ object AcroFormEngineWorker {
         } finally {
             doc?.close()
         }
+    }
+
+    private fun setRadioWidgetAppearance(
+        document: PDDocument,
+        widget: PDAnnotationWidget,
+        exportValue: String,
+        selected: Boolean
+    ) {
+        val rect = requireNotNull(widget.rectangle)
+        val width = rect.width.coerceAtLeast(1f)
+        val height = rect.height.coerceAtLeast(1f)
+        fun appearance(on: Boolean): com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAppearanceStream {
+            val stream = com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAppearanceStream(document)
+            stream.bBox = PDRectangle(width, height)
+            stream.resources = PDResources()
+            com.tom_roush.pdfbox.pdmodel.PDPageContentStream(document, stream).use { content ->
+                val centerX = width / 2f
+                val centerY = height / 2f
+                val radius = minOf(width, height) * 0.42f
+                content.setNonStrokingColor(1f, 1f, 1f)
+                radioCircle(content, centerX, centerY, radius)
+                content.fill()
+                content.setStrokingColor(0.15f, 0.15f, 0.15f)
+                content.setLineWidth(maxOf(0.8f, minOf(width, height) * 0.06f))
+                radioCircle(content, centerX, centerY, radius)
+                content.stroke()
+                if (on) {
+                    content.setNonStrokingColor(0.1f, 0.32f, 0.65f)
+                    radioCircle(content, centerX, centerY, radius * 0.55f)
+                    content.fill()
+                }
+            }
+            return stream
+        }
+        val normal = com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAppearanceEntry(COSDictionary())
+        (normal.cosObject as COSDictionary).setItem(COSName.OFF, appearance(false))
+        (normal.cosObject as COSDictionary).setItem(COSName.getPDFName(exportValue), appearance(true))
+        widget.appearance = com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAppearanceDictionary().apply {
+            normalAppearance = normal
+        }
+        widget.setAppearanceState(if (selected) exportValue else "Off")
+    }
+
+    private fun radioCircle(content: com.tom_roush.pdfbox.pdmodel.PDPageContentStream, x: Float, y: Float, radius: Float) {
+        val control = radius * 0.5522848f
+        content.moveTo(x + radius, y)
+        content.curveTo(x + radius, y + control, x + control, y + radius, x, y + radius)
+        content.curveTo(x - control, y + radius, x - radius, y + control, x - radius, y)
+        content.curveTo(x - radius, y - control, x - control, y - radius, x, y - radius)
+        content.curveTo(x + control, y - radius, x + radius, y - control, x + radius, y)
+        content.closePath()
     }
 
     internal fun setFieldValueSafely(field: PDField, value: String) {

@@ -474,11 +474,6 @@
 <string name="reflow_reader_subtitle">Herformatteer compacte PDF-tekst naar een prettige mobiele leeslay-out.</string>
 <string name="select_pdf_for_reading">PDF Openen in Lezer</string>
 <string name="menu_scan_document">Document Scannen</string>
-<string name="menu_scan_document_desc">Fysieke pagina\'s vastleggen met automatische randherkenning en contrastfilters</string>
-<string name="scan_camera_headline">Slimme Documentscanner</string>
-<string name="scan_camera_subtitle">Richt de camera op papier. Knipt automatisch randen bij en optimaliseert het contrast.</string>
-<string name="action_start_camera_scan">Start Camerascan</string>
-<string name="action_import_from_gallery">Importeren uit Galerij</string>
 <string name="filter_original">Origineel</string>
 <string name="filter_magic_color">Levendige Kleuren</string>
 <string name="filter_bw">Zwart-wit</string>
@@ -583,15 +578,11 @@
     <!-- Office Exporter Strings -->
 <string name="title_office_exporter">Office-exporteur</string>
 <string name="banner_office_exporter_title">PDF naar Office exporteren</string>
-<string name="banner_office_exporter_desc">Converteer uw PDF naar bewerkbare Word-, Excel- of PowerPoint-bestanden 100%% offline.</string>
 <string name="step_select_pdf">1. Selecteer PDF-document</string>
 <string name="btn_choose_pdf_file">Kies PDF-document</string>
 <string name="tap_to_change_file">Tik om ander bestand te kiezen</string>
 <string name="tap_to_browse">Blader naar PDF op apparaat</string>
 <string name="step_choose_format">2. Kies Office-formaat</string>
-<string name="info_word_export">Exporteert alinea\'s, koppen en pagina-einden naar een standaard Microsoft Word (.docx)-bestand.</string>
-<string name="info_excel_export">Extraheert gestructureerde tabellen en gegevens naar een Microsoft Excel (.xlsx)-spreadsheet.</string>
-<string name="info_pptx_export">Zet pagina\'s om in presentatiedia\'s in Microsoft PowerPoint (.pptx).</string>
 <string name="converting_to_office">Converteren naar Office…</string>
 <string name="btn_export_office_file">Exporteren als %1$s</string>
 <string name="title_office_export_success">Export voltooid</string>
@@ -975,12 +966,10 @@
 
     <!-- Form Builder / AcroForm Authoring -->
     <string name="menu_form_builder">Interactieve Formulierbouwer</string>
-    <string name="menu_form_builder_desc">Converteer statische PDF\'s naar invulbare formulieren met tekstvelden, selectievakjes en dropdowns</string>
     <string name="form_builder_title">Formuliervelden Bouwer</string>
     <string name="form_builder_tool_text">Tekstveld</string>
     <string name="form_builder_tool_checkbox">Selectievakje</string>
     <string name="form_builder_tool_dropdown">Keuzemenu</string>
-    <string name="form_builder_hint">Tik op de pagina om een veld in te voegen</string>
     <string name="form_builder_field_name_label">Veldnaam</string>
     <string name="form_builder_options_label">Opties (door komma\'s gescheiden)</string>
     <string name="form_builder_default_value_label">Standaardwaarde</string>
@@ -1140,12 +1129,10 @@
     <string name="btn_indent_bookmark">Inspringen</string>
     <string name="btn_outdent_bookmark">Inspringing verkleinen</string>
     <string name="pki_dialog_title">Digitale PKI-handtekening toepassen</string>
-    <string name="pki_dialog_desc">Onderteken dit document cryptografisch om authenticiteit en integriteit te waarborgen.</string>
     <string name="pki_keystore_load">Sleutelarchief laden (.p12 / .pfx)</string>
     <string name="pki_keystore_loaded">Sleutelarchief: %1$s</string>
     <string name="pki_keystore_remove">Sleutelarchief wissen</string>
     <string name="pki_keystore_password">Wachtwoord van sleutelarchief</string>
-    <string name="pki_ephemeral_notice">Gebruikt een tijdelijk RSA-2048-certificaat op het toestel. Laad hierboven een .p12/.pfx-sleutelarchief voor officiële bedrijfs-PKI.</string>
     <string name="pki_signer_name">Naam van ondertekenaar</string>
     <string name="pki_reason">Reden</string>
     <string name="pki_location">Locatie</string>
@@ -1300,7 +1287,6 @@
     <string name="placeholder_example_mb">bijv. 1.5</string>
     <string name="markdown_stats_words_chars">%1$d woorden · %2$d tekens</string>
     <string name="metadata_clean_document">Schoon document — geen persoonlijke trackingmetadata gedetecteerd.</string>
-    <string name="ocr_info_body">Gescande documenten en afbeeldingen met tekst worden geïndexeerd met een onzichtbare, zeer nauwkeurige tekstlaag. U kunt overal in de nieuwe PDF woorden selecteren, kopiëren en zoeken.</string>
     <string name="select_pdf_extract_images">Selecteer een PDF om alle ingesloten afbeeldingen te extraheren.</string>
     <string name="custom_stamp_placeholder">bijv. GECONTROLEERD, KOPIE, VERTROUWELIJK</string>
     <string name="quick_fill_dialog_text_title">Te plaatsen tekst</string>

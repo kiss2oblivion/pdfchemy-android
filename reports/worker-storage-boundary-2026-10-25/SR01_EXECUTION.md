@@ -176,3 +176,20 @@ and [Os.poll](https://developer.android.com/reference/android/system/Os#poll(and
 The handoff and cleanup depend on kernel
 [pipe EOF semantics](https://man7.org/linux/man-pages/man7/pipe.7.html) and
 [truncate semantics](https://man7.org/linux/man-pages/man2/truncate.2.html).
+
+## Physical ARM64 follow-up — 2026-12-15
+
+A disposable `com.pdfchemy.app.arm64test` debug build was exercised on a Moto g15
+(Android 15, API 35, arm64-v8a) without replacing or clearing the installed
+production package. `WorkerStorageBoundarySecurityTest`,
+`WorkerStorageAllocationFailureSecurityTest` and `HostOutputCommitSecurityTest`
+completed **24/24 tests in 174.197 seconds**, with zero failures or skips under
+the repository's strict result validator. The crash buffer retained older
+unrelated entries but contained no PDFchemy or current-session crash entries.
+The temporary Android user and both disposable packages were removed afterward;
+the original `com.pdfchemy.app` package remained installed.
+
+Raw results are retained outside Git under `validation/sr01-physical-arm64/`.
+This is physical debug-runtime evidence for the current storage boundary, not a
+signed release, physical 32-bit ARM, real-volume exhaustion or owner release
+acceptance claim.

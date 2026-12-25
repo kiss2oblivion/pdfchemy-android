@@ -31,6 +31,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pdfchemy.app.R
+import com.pdfchemy.app.jail.OcrOptions
 import com.pdfchemy.app.utils.FileUtils
 
 private fun getFileDisplaySize(context: Context, uri: Uri): String {
@@ -51,6 +52,10 @@ fun OcrPdfScreen(viewModel: MainViewModel, onBack: () -> Unit) {
 
     val continuityUri by viewModel.continuityDocumentUri.collectAsState()
     var selectedPdfUri by remember { mutableStateOf<Uri?>(continuityUri) }
+    var selectedLanguage by remember { mutableStateOf(OcrOptions.DEFAULT_LANGUAGE) }
+    var pageRange by remember { mutableStateOf("") }
+    var renderScale by remember { mutableFloatStateOf(OcrOptions.DEFAULT_RENDER_SCALE) }
+    var languageMenuExpanded by remember { mutableStateOf(false) }
     val operationState by viewModel.uiState.collectAsState()
     val isProcessing = operationState is MainViewModel.UiState.Processing || operationState is MainViewModel.UiState.BatchProcessing
     val currentProgressPage = (operationState as? MainViewModel.UiState.Processing)?.completedPages ?: 0
@@ -67,6 +72,7 @@ fun OcrPdfScreen(viewModel: MainViewModel, onBack: () -> Unit) {
                 context = context,
                 sourceUri = selectedPdfUri!!,
                 destUri = destUri,
+                options = OcrOptions(selectedLanguage, pageRange, renderScale),
             ) { success ->
                 if (success) {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -211,6 +217,60 @@ fun OcrPdfScreen(viewModel: MainViewModel, onBack: () -> Unit) {
                         }
                     }
                 } else if (selectedPdfUri != null) {
+                    val languageNames = mapOf(
+                        "eng" to "English", "deu" to "Deutsch", "fra" to "Français",
+                        "ron" to "Română", "rus" to "Русский", "spa" to "Español"
+                    )
+                    ExposedDropdownMenuBox(
+                        expanded = languageMenuExpanded,
+                        onExpandedChange = { languageMenuExpanded = it }
+                    ) {
+                        OutlinedTextField(
+                            value = languageNames.getValue(selectedLanguage),
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text(stringResource(R.string.ocr_language_label)) },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(languageMenuExpanded) },
+                            modifier = Modifier.menuAnchor().fillMaxWidth()
+                        )
+                        ExposedDropdownMenu(
+                            expanded = languageMenuExpanded,
+                            onDismissRequest = { languageMenuExpanded = false }
+                        ) {
+                            OcrOptions.SUPPORTED_LANGUAGES.sortedBy { languageNames.getValue(it) }.forEach { language ->
+                                DropdownMenuItem(
+                                    text = { Text(languageNames.getValue(language)) },
+                                    onClick = {
+                                        selectedLanguage = language
+                                        languageMenuExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = pageRange,
+                        onValueChange = { if (it.length <= 128) pageRange = it },
+                        label = { Text(stringResource(R.string.ocr_page_range_label)) },
+                        supportingText = { Text(stringResource(R.string.ocr_page_range_hint)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Text(stringResource(R.string.ocr_quality_label), style = MaterialTheme.typography.labelLarge)
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        OcrOptions.ALLOWED_RENDER_SCALES.sorted().forEachIndexed { index, scale ->
+                            SegmentedButton(
+                                selected = renderScale == scale,
+                                onClick = { renderScale = scale },
+                                shape = SegmentedButtonDefaults.itemShape(index = index, count = OcrOptions.ALLOWED_RENDER_SCALES.size)
+                            ) {
+                                Text("${scale}×")
+                            }
+                        }
+                    }
+
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)),

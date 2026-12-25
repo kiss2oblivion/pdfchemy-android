@@ -1,8 +1,160 @@
 # SCAN-04: native OCR dependency remediation
 
+## 2026-12-16 IJG libjpeg 10 follow-up
+
+The source recipe now pins the official IJG `jpegsrc.v10.tar.gz` release archive
+(25-Jan-2026) with SHA-256
+`8b9eaa13242690ebd03e1728ab1edf97a81a78ed6e83624d493655f31ac95ab5`.
+The vendored 9f baseline matched the official 9f archive after LF/CRLF
+normalization; its only additional file was the Android `jconfig.h`. Version 10
+changes `JPEG_LIB_VERSION` from 90 to 100, extends public structs for LSE and
+introduces independent `JPEG_DATA_PRECISION`, alongside DCT/IDCT changes. The
+Android configuration retains 8-bit data precision and the reviewed `jconfig.h`;
+Leptonica is recompiled against the matching version 10 headers.
+
+The preparation gate verifies the archive hash, limits its size and rejects
+links, non-file/non-directory members, absolute paths and traversal. Prepared
+JPEG file hashes are included in the build receipt. The native artifact policy
+requires the version 10 string in all four `libjpeg.so` binaries. The existing
+four-component Git OSV gate remains unchanged.
+
+Independent advisory coverage is explicit: the OSV ConanCenter query for
+`libjpeg` version `10` returned zero findings and no next page. The NVD keyword
+review identified CVE-2020-14152 as affecting versions before 9d,
+CVE-2020-14153 as affecting 8 through 9c, and CVE-2026-112403 as a Pillow
+draft-scaling defect rather than PDFchemy's native decoder path. These queries
+do not establish that libjpeg is vulnerability-free and are not substitutes for
+the exact Git-revision checks used for the other four components.
+
+The first JPEG 10 AAR candidate, SHA-256
+`a141c24a8d9fac522b5705513af3c6021da2dcd4938fb6275e96c8146b66cb23`,
+was not accepted as final. Its API 24 x86 focused selection ran 15 methods in
+22.019 seconds: 13 passed and two failed. Both
+`nativePngAndJpegDecodersRetainImageDimensions` and
+`truncatedJpegIsRejectedAndTheDecoderRemainsUsable` failed with
+`Native decoder must produce a Pix` on valid JPEG input. Generated x86 Ninja
+rules showed that Leptonica `jpegio.c` used the old 9f `libjpeg/src` headers
+while linking the version 10 library. The recipe now changes Leptonica's
+`JPEG_PATH` as well as libjpeg's source path and has a focused policy regression;
+the existing JPEG device tests provide runtime coverage of the corrected build.
+
+### Corrected JPEG 10 artifact and validation
+
+The accepted local replacement is 12,652,685 bytes with SHA-256
+`43aa9d076ab01519fea8550d7e5352b0e8bc9aee35a7bd35b99cc238ef7a1a1c`.
+The pinned JDK 21 / NDK 28.2.13676358 / CMake 3.22.1 recipe ran
+`:tesseract4android:assembleStandardRelease --no-daemon
+--no-configuration-cache --max-workers=1` and finished in 31m 2s with 36
+executed tasks. A generated-rule audit verified `libjpeg/src-10` for Leptonica
+`jpegio.c` on all four ABIs and no remaining old-header include. Candidate
+minimum checks passed before replacement. The policy suite passed 33 tests in
+17.029 seconds on the candidate and, after promotion, 33 tests in 15.191
+seconds. Inventory regeneration from the corrected build receipt and the live
+native gate also passed; exact-revision OSV results remained clear of
+non-withdrawn findings for Tesseract, Leptonica, libpng and cpu_features. No
+CVE was suppressed or allowlisted.
+
+The debug and AndroidTest APK build succeeded in 1m 25s: 134 actionable tasks,
+six executed and 128 up-to-date. All 16 native libraries in the debug APK match
+the new inventory; its SHA-256 is
+`9fc5c975f0bf3ea665f574c8686f066c73e2b4bf5045e9b94de3450cc1d655c5`.
+Focused device results for the corrected artifact are:
+
+- API 24 x86: 15/15 passed in 22.396 seconds, with an empty crash buffer. Both
+  previously failing JPEG methods passed.
+- API 30 x86_64: the first run executed 15 methods with two failures in 96.991
+  seconds: a 10-second service-binding timeout and a subsequent
+  `DeadObjectException` after the intentional worker-kill failure-path test.
+  The retry passed 15/15 in 44.517 seconds. Production code was unchanged.
+- API 34 x86_64: 15/15 passed in 151.753 seconds, with an empty crash buffer.
+- API 36 x86_64: three initial attempts ended before test discovery with
+  `Process crashed`, instrumentation code 0 and no test summary. Crash buffers
+  were empty and no native tombstone was found. The four-core/4 GB retry's ANR
+  trace shows the app main thread in ART DEX extraction during
+  `handleBindApplication`; Android then killed PID 2866 for failure to complete
+  startup. No PDFchemy or native OCR frame occurs in that stack. A fourth run
+  AOT-compiled the app and test packages with `cmd package compile -m speed -f`
+  before instrumentation; both compilations succeeded and the focused suite
+  passed 15/15 in 147.201 seconds with strict terminal validation and an empty
+  crash buffer. The three failed attempts remain failures, not passes and not
+  evidence of a JPEG runtime regression.
+
+No physical-device validation of this corrected artifact has run: ADB listed
+only the emulator. Physical ARM32 therefore remains outstanding, and the
+available phone's lack of 32-bit application support still prevents that check
+when it is connected. The full 600-test instrumentation matrix was not rerun
+for this artifact and remains incomplete.
+
+The host-side `:pdf-ipc:testDebugUnitTest :pdf-jail:testDebugUnitTest
+:app-host:testDebugUnitTest` command completed successfully in 36 seconds with
+105 actionable tasks: two executed and 103 up-to-date. All three unit-test tasks
+were up-to-date; their existing results were reused rather than newly executed.
+
+Dependency inventory, release lint and unsigned release assembly completed
+successfully in 6m 58s with 170 actionable tasks: 17 executed and 153 up-to-date.
+The inventory resolved 194 production dependencies. Lint reported three warnings
+and no errors. `scripts/check_release_gate.py --artifact` passed, including
+corpus, manifest, artifact-hygiene and Gson runtime contracts. All 16 packaged
+native libraries match the corrected inventory, and `zipalign -c -P 16 4`
+passed. The unsigned verification APK is 41,896,187 bytes with SHA-256
+`c36197f53b24463aa5d5848293abf8320263f8aa99d983fb97ffdf76d60ae43e`; it is not
+a signed release or an authorization to publish.
+
+Raw source diffs, prepared-tree verification and advisory responses are retained
+outside the repository under `../validation/libjpeg10/` and
+`../native-ocr-libjpeg10/upstream/` relative to the repository root.
+
+## 2026-12-15 follow-up
+
+The legacy NDK CPU-feature compatibility follow-up identified below is now
+implemented with google/cpu_features `ndk_compat` at reviewed revision
+`4814778e45acc394b37ca0837441ad32a2305bb1`. Its CMake project version is 0.11.0,
+but this exact main revision is untagged. The current source pin, receipt-backed
+inventory and validation status are maintained under `native/`. The remainder of
+this receipt is historical: its older component versions, hashes, query counts
+and pending-migration wording describe the original SCAN-04 batch.
+
+The migrated AAR has SHA-256
+`3729b830e83ec2f1e2b242f3c4a15ea73305c89d3cdce8323540aaa2e15ff614`. The
+four-ABI build, 27 policy regressions and four-component live advisory gate
+passed. The focused 14-method native/OCR selection ultimately passed on API 24
+x86, API 30 x86_64, API 34 x86_64, API 36 x86_64 and physical Android 15/API 35
+ARM64, with no fatal log entries in the successful runs. The ARM32 `ndk_compat`
+archive exports the expected compatibility functions and is linked with
+`--no-undefined`; physical ARM32 execution remains outstanding because the
+available phone supports only ARM64.
+
 Status: implemented and locally verified; commit, push and same-source CI are
-delivery gates. Physical ARM/ARM64, signed artifact and integration gates remain
-separate. This receipt does not authorize a release.
+delivery gates. Physical ARM32, signed artifact and full-matrix/integration gates
+remain separate. This receipt does not authorize a release.
+
+### Current migration validation detail
+
+- API 30 first executed 14 methods with two failures: a 10-second direct service
+  binding timeout and a subsequent `DeadObjectException`. A clean-restart retry
+  passed all 14 in 25.504 seconds and passed strict terminal-result validation.
+- API 34 first executed 14 methods with four failures (30-second and 10-second
+  service-binding timeouts, `WorkerDiedException` and `DeadObjectException`). The
+  second attempt had the direct-binding timeout and subsequent dead-object failure;
+  the third passed all 14 in 156.629 seconds with strict validation and an empty
+  fatal-log capture. Application and test code were unchanged across these runs.
+  The failed attempts remain evidence of emulator/service-start instability and
+  are not passes or proof of a native Leptonica regression.
+- The full 600-test API 34 Gradle run lost its emulator during
+  `StartupWindowRegressionTest`; it reported `Expected 600 tests, received 0` and
+  failed after 4m 26s. The full API 36 direct-runner attempt ended in a process
+  crash/startup ANR without a valid summary, and its retry stalled. The physical
+  ARM64 full UI attempt could not resume activities in disposable background user
+  14 and was stopped; that user was removed. The full 600-test matrix is therefore
+  not complete, and none of these attempts is counted as a pass.
+- Release assembly, dependency inventory, lint and the artifact release gate
+  passed. Host tasks reused 958 cached results with zero recorded failures,
+  errors or skips; they were not newly executed against this AAR. Debug and
+  release APKs contain all 16 reviewed native libraries with matching hashes and
+  passed `zipalign -c -P 16 4`.
+
+Raw current-migration logs are retained outside the repository under
+`../validation/native-cpu-features/` relative to the repository root.
 
 ## Change
 

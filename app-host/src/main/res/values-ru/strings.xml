@@ -474,11 +474,6 @@
 <string name="reflow_reader_subtitle">Адаптация сложного текста PDF для комфортного чтения с экрана.</string>
 <string name="select_pdf_for_reading">Открыть PDF в читалке</string>
 <string name="menu_scan_document">Сканировать документы</string>
-<string name="menu_scan_document_desc">Съемка с автообрезкой краев, выравниванием и фильтрами</string>
-<string name="scan_camera_headline">Умный сканер документов</string>
-<string name="scan_camera_subtitle">Наведите камеру на бумагу. Приложение автоматически обрежет границы и улучшит контраст.</string>
-<string name="action_start_camera_scan">Начать сканирование</string>
-<string name="action_import_from_gallery">Импорт из галереи</string>
 <string name="filter_original">Оригинал</string>
 <string name="filter_magic_color">Улучшенный цвет</string>
 <string name="filter_bw">Черно-белый</string>
@@ -583,15 +578,11 @@
     <!-- Office Exporter Strings -->
 <string name="title_office_exporter">Экспортер в Office</string>
 <string name="banner_office_exporter_title">Экспорт PDF в Office</string>
-<string name="banner_office_exporter_desc">Конвертируйте PDF в редактируемые файлы Word, Excel или PowerPoint 100%% офлайн.</string>
 <string name="step_select_pdf">1. Выберите документ PDF</string>
 <string name="btn_choose_pdf_file">Выбрать документ PDF</string>
 <string name="tap_to_change_file">Нажмите, чтобы выбрать другой файл</string>
 <string name="tap_to_browse">Обзор PDF на устройстве</string>
 <string name="step_choose_format">2. Выберите формат Office</string>
-<string name="info_word_export">Экспортирует абзацы, заголовки и разрывы страниц в файл Microsoft Word (.docx).</string>
-<string name="info_excel_export">Извлекает таблицы и структурированные данные в таблицу Microsoft Excel (.xlsx).</string>
-<string name="info_pptx_export">Преобразует страницы в слайды презентации в Microsoft PowerPoint (.pptx).</string>
 <string name="converting_to_office">Конвертация в Office…</string>
 <string name="btn_export_office_file">Экспортировать как %1$s</string>
 <string name="title_office_export_success">Экспорт завершен</string>
@@ -975,12 +966,10 @@
 
     <!-- Form Builder / AcroForm Authoring -->
     <string name="menu_form_builder">Конструктор Интерактивных Форм</string>
-    <string name="menu_form_builder_desc">Превращайте обычные PDF в заполняемые формы с текстовыми полями, флажками и списками</string>
     <string name="form_builder_title">Конструктор Полей Формы</string>
     <string name="form_builder_tool_text">Текстовое Поле</string>
     <string name="form_builder_tool_checkbox">Флажок</string>
     <string name="form_builder_tool_dropdown">Выпадающий Список</string>
-    <string name="form_builder_hint">Нажмите на страницу, чтобы вставить поле формы</string>
     <string name="form_builder_field_name_label">Имя Поля</string>
     <string name="form_builder_options_label">Варианты (через запятую)</string>
     <string name="form_builder_default_value_label">Значение по Умолчанию</string>
@@ -1140,12 +1129,10 @@
     <string name="btn_indent_bookmark">Увеличить отступ</string>
     <string name="btn_outdent_bookmark">Уменьшить отступ</string>
     <string name="pki_dialog_title">Применить цифровую подпись PKI</string>
-    <string name="pki_dialog_desc">Подпишите этот документ цифровой подписью для подтверждения подлинности и защиты от изменений.</string>
     <string name="pki_keystore_load">Загрузить хранилище ключей (.p12 / .pfx)</string>
     <string name="pki_keystore_loaded">Хранилище ключей: %1$s</string>
     <string name="pki_keystore_remove">Удалить хранилище ключей</string>
     <string name="pki_keystore_password">Пароль к хранилищу ключей</string>
-    <string name="pki_ephemeral_notice">Используется временный сертификат RSA-2048 на устройстве. Загрузите файл хранилища .p12/.pfx выше для корпоративной подписи.</string>
     <string name="pki_signer_name">Имя подписанта</string>
     <string name="pki_reason">Причина</string>
     <string name="pki_location">Местоположение</string>
@@ -1300,7 +1287,6 @@
     <string name="placeholder_example_mb">напр., 1.5</string>
     <string name="markdown_stats_words_chars">%1$d слов · %2$d симв.</string>
     <string name="metadata_clean_document">Чистый документ — персональные метаданные отслеживания не обнаружены.</string>
-    <string name="ocr_info_body">Отсканированные документы и изображения с текстом будут проиндексированы невидимым высокоточным текстовым слоем. Вы сможете выделять, копировать и искать слова в любом месте нового PDF.</string>
     <string name="select_pdf_extract_images">Выберите PDF, чтобы извлечь все встроенные изображения.</string>
     <string name="custom_stamp_placeholder">напр., ПРОВЕРЕНО, КОПИЯ, СЕКРЕТНО</string>
     <string name="quick_fill_dialog_text_title">Текст для вставки</string>

@@ -16,6 +16,7 @@ import com.pdfchemy.app.security.SecurityLimits
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 import com.pdfchemy.app.jail.capabilityInput as FileInputStream
 import com.pdfchemy.app.jail.boundedFileOutput as FileOutputStream
@@ -25,34 +26,113 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 object OfficeExportEngineWorker {
+    private data class WordLine(val text: String, val heading: Int, val bold: Boolean)
+    private data class WordImage(
+        val name: String,
+        val bytes: ByteArray,
+        val width: Int,
+        val height: Int
+    )
+    private data class WordPage(
+        val widthPoints: Float,
+        val heightPoints: Float,
+        val lines: List<WordLine>,
+        val images: List<WordImage>
+    )
+
+    private class WordImageCollector {
+        private val identities = java.util.IdentityHashMap<com.tom_roush.pdfbox.cos.COSBase, WordImage>()
+        private var totalBytes = 0L
+
+        fun collect(page: com.tom_roush.pdfbox.pdmodel.PDPage): List<WordImage> {
+            val images = mutableListOf<WordImage>()
+            val forms = java.util.IdentityHashMap<com.tom_roush.pdfbox.cos.COSBase, Boolean>()
+            fun visit(resources: com.tom_roush.pdfbox.pdmodel.PDResources?, depth: Int) {
+                if (resources == null) return
+                require(depth <= 32) { "PDF form nesting quota exceeded" }
+                for (name in resources.xObjectNames) {
+                    when (val xObject = resources.getXObject(name)) {
+                        is com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject -> {
+                            val existing = identities[xObject.cosObject]
+                            if (existing != null) {
+                                images.add(existing)
+                                continue
+                            }
+                            SecurityLimits.enforceItemCount(identities.size + 1, SecurityLimits.MAX_OUTPUT_FILES, "Word images")
+                            val bitmap = SafePdfImage.decode(xObject)
+                            val image = try {
+                                val png = bitmap.hasAlpha()
+                                val output = java.io.ByteArrayOutputStream()
+                                check(bitmap.compress(if (png) android.graphics.Bitmap.CompressFormat.PNG else android.graphics.Bitmap.CompressFormat.JPEG,
+                                    92, com.pdfchemy.app.security.BoundedOutputStream(output, 16L * 1024 * 1024))) {
+                                    "Could not encode Word image"
+                                }
+                                WordImage("image_${identities.size + 1}.${if (png) "png" else "jpg"}",
+                                    output.toByteArray(), bitmap.width, bitmap.height)
+                            } finally {
+                                bitmap.recycle()
+                            }
+                            totalBytes += image.bytes.size
+                            require(totalBytes <= 64L * 1024 * 1024) { "Word image quota exceeded" }
+                            identities[xObject.cosObject] = image
+                            images.add(image)
+                        }
+                        is com.tom_roush.pdfbox.pdmodel.graphics.form.PDFormXObject ->
+                            if (forms.put(xObject.cosObject, true) == null) visit(xObject.resources, depth + 1)
+                    }
+                }
+            }
+            visit(page.resources, 0)
+            return images
+        }
+    }
+
+    private fun readWordPages(document: PDDocument): List<WordPage> {
+        require(document.numberOfPages in 1..SecurityLimits.MAX_OUTPUT_FILES) { "No readable pages or page quota exceeded" }
+        val positioned = (0 until document.numberOfPages).map { PdfPositionedTextExtractor.extractPage(document, it) }
+        val sizes = positioned.flatten().map { it.fontSize }.sorted()
+        val bodySize = if (sizes.isEmpty()) 11f else sizes[sizes.size / 2]
+        val images = WordImageCollector()
+        return positioned.mapIndexed { index, lines ->
+            val page = document.getPage(index)
+            val box = page.cropBox
+            val rotation = ((page.rotation % 360) + 360) % 360
+            require(rotation in listOf(0, 90, 180, 270)) { "Invalid page rotation" }
+            val width = if (rotation == 90 || rotation == 270) box.height else box.width
+            val height = if (rotation == 90 || rotation == 270) box.width else box.height
+            require(width.isFinite() && height.isFinite() && width > 0 && height > 0) { "Invalid page dimensions" }
+            WordPage(width, height, lines.map { line ->
+                val heading = when {
+                    line.text.length <= 180 && line.fontSize >= bodySize * 1.6f -> 1
+                    line.text.length <= 180 && line.fontSize >= bodySize * 1.25f -> 2
+                    line.text.length <= 120 && line.bold && line.fontSize > bodySize * 1.05f -> 3
+                    else -> 0
+                }
+                WordLine(line.text, heading, line.bold)
+            }, images.collect(page))
+        }
+    }
 
     fun exportToWord(context: Context, sourceFd: ParcelFileDescriptor, targetFd: ParcelFileDescriptor): String {
         return try {
             var doc: PDDocument? = null
-            var totalParagraphs = 0
+            var totalItems = 0
             var pageCount = 0
             try {
                 FileInputStream(sourceFd.fileDescriptor).use { inStream ->
                     doc = PDDocument.load(inStream, com.pdfchemy.app.jail.JailMemory.settings())
                 }
-                
-                pageCount = doc!!.numberOfPages
-                val textByPage = PdfTextExtractorWorker.extractAllPagesText(doc!!)
-                
+                val pages = readWordPages(doc!!)
+                pageCount = pages.size
                 FileOutputStream(targetFd.fileDescriptor).use { out ->
-                    totalParagraphs = writeDocxArchive(out, textByPage)
+                    totalItems = writeDocxArchive(out, pages)
                 }
             } finally {
                 try { doc?.close() } catch (_: Exception) {}
             }
-            
             val outSize = com.pdfchemy.app.jail.JailScratch.outputSize(targetFd.fileDescriptor)
-            val obj = JSONObject()
-            obj.put("success", true)
-            obj.put("pageCount", pageCount)
-            obj.put("outputSizeBytes", outSize)
-            obj.put("itemsExtracted", totalParagraphs)
-            obj.toString()
+            JSONObject().put("success", true).put("pageCount", pageCount)
+                .put("outputSizeBytes", outSize).put("itemsExtracted", totalItems).toString()
         } catch (e: Exception) {
             JSONObject().put("error", e.message).toString()
         }
@@ -69,9 +149,7 @@ object OfficeExportEngineWorker {
                 }
                 
                 pageCount = doc!!.numberOfPages
-                val allPagesText = PdfTextExtractorWorker.extractAllPagesText(doc!!)
-                val pagesRows = allPagesText.map { parsePageToTableRows(it) }
-                
+                val pagesRows = PdfTableExtractorWorker.extractRowsByPage(doc!!)
                 FileOutputStream(targetFd.fileDescriptor).use { out ->
                     totalCells = writeXlsxArchive(out, pagesRows)
                 }
@@ -210,232 +288,121 @@ object OfficeExportEngineWorker {
     // Word (.docx) OpenXML Archive Builder
     // =========================================================================
 
-    private fun writeDocxArchive(outputStream: OutputStream, textByPage: List<String>): Int {
+    private fun writeDocxArchive(outputStream: OutputStream, pages: List<WordPage>): Int {
         val zip = ZipOutputStream(outputStream)
-        var totalParagraphs = 0
-
-        // 1. [Content_Types].xml
-        zip.putNextEntry(ZipEntry("[Content_Types].xml"))
-        val contentTypesXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-    <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
-    <Default Extension="xml" ContentType="application/xml"/>
-    <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
-    <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
-</Types>"""
-        zip.write(contentTypesXml.toByteArray(StandardCharsets.UTF_8))
-        zip.closeEntry()
-
-        // 2. _rels/.rels
-        zip.putNextEntry(ZipEntry("_rels/.rels"))
-        val rootRelsXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-    <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
-</Relationships>"""
-        zip.write(rootRelsXml.toByteArray(StandardCharsets.UTF_8))
-        zip.closeEntry()
-
-        // 3. word/_rels/document.xml.rels
-        zip.putNextEntry(ZipEntry("word/_rels/document.xml.rels"))
-        val docRelsXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-    <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
-</Relationships>"""
-        zip.write(docRelsXml.toByteArray(StandardCharsets.UTF_8))
-        zip.closeEntry()
-
-        // 4. word/styles.xml
-        zip.putNextEntry(ZipEntry("word/styles.xml"))
-        val stylesXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
-    <w:docDefaults>
-        <w:rPrDefault>
-            <w:rPr>
-                <w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/>
-                <w:sz w:val="22"/>
-                <w:szCs w:val="22"/>
-                <w:color w:val="222222"/>
-            </w:rPr>
-        </w:rPrDefault>
-    </w:docDefaults>
-</w:styles>"""
-        zip.write(stylesXml.toByteArray(StandardCharsets.UTF_8))
-        zip.closeEntry()
-
-        // 5. word/document.xml
-        zip.putNextEntry(ZipEntry("word/document.xml"))
-        val docSb = StringBuilder()
-        docSb.append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
-<w:body>""")
-
-        for ((pageIdx, pageText) in textByPage.withIndex()) {
-            val lines = pageText.lines()
-            for (line in lines) {
-                val cleanLine = escapeXml(line.trim())
-                if (cleanLine.isNotEmpty()) {
-                    totalParagraphs++
-                    docSb.append("<w:p><w:r><w:t xml:space=\"preserve\">")
-                    docSb.append(cleanLine)
-                    docSb.append("</w:t></w:r></w:p>")
-                }
-            }
-            if (pageIdx < textByPage.size - 1) {
-                // Page break
-                docSb.append("<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>")
-            }
+        val media = pages.flatMap { it.images }.distinctBy { it.name }
+        var totalItems = 0
+        fun entry(name: String, xml: String) {
+            zip.putNextEntry(ZipEntry(name))
+            zip.write(xml.toByteArray(StandardCharsets.UTF_8))
+            zip.closeEntry()
+        }
+        entry("[Content_Types].xml", """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpg" ContentType="image/jpeg"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>""")
+        entry("_rels/.rels", """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>""")
+        val imageRelationships = media.mapIndexed { index, image ->
+            """<Relationship Id="rIdImage${index + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/${image.name}"/>"""
+        }.joinToString("")
+        entry("word/_rels/document.xml.rels", """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>$imageRelationships</Relationships>""")
+        entry("word/styles.xml", """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/><w:sz w:val="22"/><w:szCs w:val="22"/><w:color w:val="222222"/></w:rPr></w:rPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="240" w:after="120"/></w:pPr><w:rPr><w:b/><w:sz w:val="32"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="200" w:after="100"/></w:pPr><w:rPr><w:b/><w:sz w:val="28"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Heading3"><w:name w:val="heading 3"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="160" w:after="80"/></w:pPr><w:rPr><w:b/><w:sz w:val="24"/></w:rPr></w:style></w:styles>""")
+        for (image in media) {
+            zip.putNextEntry(ZipEntry("word/media/${image.name}"))
+            zip.write(image.bytes)
+            zip.closeEntry()
         }
 
-        docSb.append("""<w:sectPr>
-    <w:pgSz w:w="12240" w:h="15840"/>
-    <w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/>
-</w:sectPr>
-</w:body></w:document>""")
-
-        zip.write(docSb.toString().toByteArray(StandardCharsets.UTF_8))
-        zip.closeEntry()
-
+        val document = StringBuilder("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>""")
+        val relationshipIds = media.mapIndexed { index, image -> image.name to "rIdImage${index + 1}" }.toMap()
+        var drawingId = 0
+        fun section(page: WordPage, nextPage: Boolean): String {
+            val width = (page.widthPoints * 20f).roundToInt()
+            val height = (page.heightPoints * 20f).roundToInt()
+            require(width in 1..31680 && height in 1..31680) { "PDF page dimensions exceed the Word format quota" }
+            val margin = minOf(1440, (minOf(width, height) / 10f).roundToInt()).coerceAtLeast(1)
+            val orientation = if (width > height) " w:orient=\"landscape\"" else ""
+            return "<w:sectPr>${if (nextPage) "<w:type w:val=\"nextPage\"/>" else ""}<w:pgSz w:w=\"$width\" w:h=\"$height\"$orientation/><w:pgMar w:top=\"$margin\" w:right=\"$margin\" w:bottom=\"$margin\" w:left=\"$margin\"/></w:sectPr>"
+        }
+        pages.forEachIndexed { pageIndex, page ->
+            for (line in page.lines) {
+                val value = escapeXml(line.text)
+                if (value.isEmpty()) continue
+                totalItems++
+                document.append("<w:p>")
+                if (line.heading > 0) document.append("<w:pPr><w:pStyle w:val=\"Heading${line.heading}\"/></w:pPr>")
+                document.append("<w:r>")
+                if (line.bold && line.heading == 0) document.append("<w:rPr><w:b/></w:rPr>")
+                document.append("<w:t xml:space=\"preserve\">$value</w:t></w:r></w:p>")
+            }
+            for (image in page.images) {
+                totalItems++
+                val marginPoints = minOf(72f, minOf(page.widthPoints, page.heightPoints) / 10f)
+                val availableWidth = (page.widthPoints - marginPoints * 2).coerceAtLeast(1f)
+                val availableHeight = (page.heightPoints - marginPoints * 2).coerceAtLeast(1f)
+                val scale = minOf(1f, availableWidth / image.width.toFloat(), availableHeight / image.height.toFloat())
+                val width = (image.width * scale * 12700).roundToLong().coerceAtLeast(1)
+                val height = (image.height * scale * 12700).roundToLong().coerceAtLeast(1)
+                val id = ++drawingId
+                val relationship = relationshipIds.getValue(image.name)
+                document.append("""<w:p><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="$width" cy="$height"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:docPr id="$id" name="PDF image $id"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="0" name="${escapeXml(image.name)}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="$relationship"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="$width" cy="$height"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>""")
+            }
+            if (pageIndex < pages.lastIndex) document.append("<w:p><w:pPr>${section(page, true)}</w:pPr></w:p>")
+        }
+        document.append(section(pages.last(), false)).append("</w:body></w:document>")
+        entry("word/document.xml", document.toString())
         zip.finish()
-        return totalParagraphs
+        return totalItems
     }
 
     // =========================================================================
     // Excel (.xlsx) OpenXML Archive Builder
     // =========================================================================
 
-    private fun parsePageToTableRows(text: String): List<List<String>> {
-        val rows = mutableListOf<List<String>>()
-        val lines = text.lines()
-        for (line in lines) {
-            val trimmed = line.trim()
-            if (trimmed.isEmpty()) continue
-
-            // Split by tab or multiple spaces (>= 2 spaces indicating columns) or commas
-            val tokens = if (trimmed.contains("\t")) {
-                trimmed.split("\t")
-            } else if (trimmed.contains(Regex("\\s{2,}"))) {
-                trimmed.split(Regex("\\s{2,}"))
-            } else if (trimmed.contains(",") && trimmed.split(",").size >= 3) {
-                trimmed.split(",")
-            } else {
-                listOf(trimmed)
-            }
-            rows.add(tokens.map { it.trim() })
-        }
-        return rows
-    }
+    private val EXCEL_NUMBER = Regex("-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[Ee][+-]?[0-9]+)?")
 
     private fun writeXlsxArchive(outputStream: OutputStream, pagesRows: List<List<List<String>>>): Int {
         val zip = ZipOutputStream(outputStream)
         var totalCells = 0
+        fun entry(name: String, xml: String) {
+            zip.putNextEntry(ZipEntry(name))
+            zip.write(xml.toByteArray(StandardCharsets.UTF_8))
+            zip.closeEntry()
+        }
+        val sheetTypes = pagesRows.indices.joinToString("") {
+            """<Override PartName="/xl/worksheets/sheet${it + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>"""
+        }
+        entry("[Content_Types].xml", """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>$sheetTypes<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>""")
+        entry("_rels/.rels", """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>""")
+        val sheetRelationships = pagesRows.indices.joinToString("") {
+            """<Relationship Id="rIdSheet${it + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${it + 1}.xml"/>"""
+        }
+        entry("xl/_rels/workbook.xml.rels", """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">$sheetRelationships<Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>""")
+        entry("xl/styles.xml", """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/></border></borders><cellXfs count="1"><xf fontId="0" fillId="0" borderId="0"/></cellXfs></styleSheet>""")
+        val sheets = pagesRows.indices.joinToString("") {
+            """<sheet name="Page ${it + 1}" sheetId="${it + 1}" r:id="rIdSheet${it + 1}"/>"""
+        }
+        entry("xl/workbook.xml", """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>$sheets</sheets></workbook>""")
 
-        // 1. [Content_Types].xml
-        zip.putNextEntry(ZipEntry("[Content_Types].xml"))
-        val contentTypesXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-    <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
-    <Default Extension="xml" ContentType="application/xml"/>
-    <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
-    <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
-    <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
-</Types>"""
-        zip.write(contentTypesXml.toByteArray(StandardCharsets.UTF_8))
-        zip.closeEntry()
-
-        // 2. _rels/.rels
-        zip.putNextEntry(ZipEntry("_rels/.rels"))
-        val rootRelsXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-    <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
-</Relationships>"""
-        zip.write(rootRelsXml.toByteArray(StandardCharsets.UTF_8))
-        zip.closeEntry()
-
-        // 3. xl/_rels/workbook.xml.rels
-        zip.putNextEntry(ZipEntry("xl/_rels/workbook.xml.rels"))
-        val wbRelsXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-    <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
-    <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
-</Relationships>"""
-        zip.write(wbRelsXml.toByteArray(StandardCharsets.UTF_8))
-        zip.closeEntry()
-
-        // 4. xl/styles.xml
-        zip.putNextEntry(ZipEntry("xl/styles.xml"))
-        val stylesXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-    <fonts count="1">
-        <font><sz val="11"/><name val="Calibri"/></font>
-    </fonts>
-    <fills count="2">
-        <fill><patternFill patternType="none"/></fill>
-        <fill><patternFill patternType="gray125"/></fill>
-    </fills>
-    <borders count="1">
-        <border><left/><right/><top/><bottom/></border>
-    </borders>
-    <cellXfs count="1">
-        <xf fontId="0" fillId="0" borderId="0"/>
-    </cellXfs>
-</styleSheet>"""
-        zip.write(stylesXml.toByteArray(StandardCharsets.UTF_8))
-        zip.closeEntry()
-
-        // 5. xl/workbook.xml
-        zip.putNextEntry(ZipEntry("xl/workbook.xml"))
-        val wbXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-    <sheets>
-        <sheet name="Sheet1" sheetId="1" r:id="rId1"/>
-    </sheets>
-</workbook>"""
-        zip.write(wbXml.toByteArray(StandardCharsets.UTF_8))
-        zip.closeEntry()
-
-        // 6. xl/worksheets/sheet1.xml
-        zip.putNextEntry(ZipEntry("xl/worksheets/sheet1.xml"))
-        val sheetSb = StringBuilder()
-        sheetSb.append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-<sheetData>""")
-
-        var rowIndex = 1
-        for (pageRows in pagesRows) {
-            for (rowTokens in pageRows) {
-                if (rowTokens.isEmpty()) continue
-                sheetSb.append("<row r=\"$rowIndex\">")
-                for ((colIdx, token) in rowTokens.withIndex()) {
-                    val colLetter = getColumnLetter(colIdx)
-                    val cellRef = "$colLetter$rowIndex"
-                    val isNumber = token.toDoubleOrNull() != null
-                    if (isNumber) {
-                        sheetSb.append("<c r=\"$cellRef\" t=\"n\"><v>$token</v></c>")
+        pagesRows.forEachIndexed { pageIndex, rows ->
+            val sheet = StringBuilder("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>""")
+            rows.forEachIndexed { rowIndex, tokens ->
+                if (tokens.isEmpty()) return@forEachIndexed
+                require(rowIndex < 1_048_576 && tokens.size <= 16_384) { "PDF table exceeds Excel row or column limits" }
+                val rowNumber = rowIndex + 1
+                sheet.append("<row r=\"$rowNumber\">")
+                tokens.forEachIndexed { columnIndex, token ->
+                    val cellRef = "${getColumnLetter(columnIndex)}$rowNumber"
+                    if (token.matches(EXCEL_NUMBER)) {
+                        sheet.append("<c r=\"$cellRef\" t=\"n\"><v>$token</v></c>")
                     } else {
-                        val sanitized = if (token.isNotEmpty()) {
-                            val trimmed = token.trimStart(' ', '\t', '\r', '\n')
-                            val firstChar = token[0]
-                            val isTrigger = firstChar == '=' || firstChar == '+' || firstChar == '-' || firstChar == '@' ||
-                                    firstChar == '\t' || firstChar == '\r' || firstChar == '\u0000' ||
-                                    (trimmed.isNotEmpty() && (trimmed[0] == '=' || trimmed[0] == '+' || trimmed[0] == '-' || trimmed[0] == '@'))
-                            if (isTrigger) "'$token" else token
-                        } else token
-                        val cleanText = escapeXml(sanitized)
-                        sheetSb.append("<c r=\"$cellRef\" t=\"inlineStr\"><is><t>$cleanText</t></is></c>")
+                        val cleanText = escapeXml(PdfTableExtractorWorker.sanitizeCell(token, true))
+                        sheet.append("<c r=\"$cellRef\" t=\"inlineStr\"><is><t xml:space=\"preserve\">$cleanText</t></is></c>")
                     }
                     totalCells++
                 }
-                sheetSb.append("</row>")
-                rowIndex++
+                sheet.append("</row>")
             }
-            // Blank spacer row between pages
-            rowIndex++
+            sheet.append("</sheetData></worksheet>")
+            entry("xl/worksheets/sheet${pageIndex + 1}.xml", sheet.toString())
         }
-
-        sheetSb.append("""</sheetData></worksheet>""")
-        zip.write(sheetSb.toString().toByteArray(StandardCharsets.UTF_8))
-        zip.closeEntry()
-
         zip.finish()
         return totalCells
     }

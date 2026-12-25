@@ -474,11 +474,6 @@
 <string name="reflow_reader_subtitle">घने PDF टेक्स्ट को आरामदायक मोबाइल रीडिंग लेआउट में बदलें।</string>
 <string name="select_pdf_for_reading">रीडर में PDF खोलें</string>
 <string name="menu_scan_document">दस्तावेज़ स्कैन करें</string>
-<string name="menu_scan_document_desc">कैमरा ऑटो-क्रॉपिंग और कंट्रास्ट फिल्टर के साथ पेज कैप्चर करें</string>
-<string name="scan_camera_headline">स्मार्ट दस्तावेज़ स्कैनर</string>
-<string name="scan_camera_subtitle">कागजी दस्तावेज़ों पर कैमरा इंगित करें। स्वचालित रूप से किनारों को काटता है और कंट्रास्ट सुधारता है।</string>
-<string name="action_start_camera_scan">कैमरा स्कैन शुरू करें</string>
-<string name="action_import_from_gallery">गैलरी से आयात करें</string>
 <string name="filter_original">मूल</string>
 <string name="filter_magic_color">जादुई रंग</string>
 <string name="filter_bw">ब्लैक एंड व्हाइट</string>
@@ -583,15 +578,11 @@
     <!-- Office Exporter Strings -->
 <string name="title_office_exporter">Office निर्यातक</string>
 <string name="banner_office_exporter_title">PDF को Office में निर्यात करें</string>
-<string name="banner_office_exporter_desc">अपनी PDF को 100%% ऑफ़लाइन संपादन योग्य Word, Excel या PowerPoint फ़ाइलों में बदलें।</string>
 <string name="step_select_pdf">1. PDF दस्तावेज़ चुनें</string>
 <string name="btn_choose_pdf_file">PDF दस्तावेज़ चुनें</string>
 <string name="tap_to_change_file">दूसरी फ़ाइल चुनने के लिए टैप करें</string>
 <string name="tap_to_browse">डिवाइस से PDF ब्राउज़ करें</string>
 <string name="step_choose_format">2. Office प्रारूप चुनें</string>
-<string name="info_word_export">अनुच्छेदों, शीर्षकों और पृष्ठ विरामों को मानक Microsoft Word (.docx) फ़ाइल में निर्यात करता है।</string>
-<string name="info_excel_export">संरचित तालिकाओं और डेटा को Microsoft Excel (.xlsx) स्प्रेडशीट में निकालता है।</string>
-<string name="info_pptx_export">पृष्ठों को Microsoft PowerPoint (.pptx) में प्रस्तुति स्लाइडों में बदलता है।</string>
 <string name="converting_to_office">Office में बदला जा रहा है…</string>
 <string name="btn_export_office_file">%1$s के रूप में निर्यात करें</string>
 <string name="title_office_export_success">निर्यात पूर्ण</string>
@@ -975,12 +966,10 @@
 
     <!-- Form Builder / AcroForm Authoring -->
     <string name="menu_form_builder">इंटरैक्टिव फॉर्म निर्माता</string>
-    <string name="menu_form_builder_desc">सामान्य PDF को टेक्स्ट फ़ील्ड, चेकबॉक्स और ड्रॉपडाउन वाले फॉर्म में बदलें</string>
     <string name="form_builder_title">फॉर्म फ़ील्ड निर्माता</string>
     <string name="form_builder_tool_text">टेक्स्ट फ़ील्ड</string>
     <string name="form_builder_tool_checkbox">चेकबॉक्स</string>
     <string name="form_builder_tool_dropdown">ड्रॉपडाउन सूची</string>
-    <string name="form_builder_hint">इंटरैक्टिव फ़ील्ड जोड़ने के लिए पृष्ठ पर कहीं भी टैप करें</string>
     <string name="form_builder_field_name_label">फ़ील्ड का नाम</string>
     <string name="form_builder_options_label">विकल्प (अल्पविराम द्वारा अलग)</string>
     <string name="form_builder_default_value_label">डिफ़ॉल्ट मान</string>
@@ -1140,12 +1129,10 @@
     <string name="btn_indent_bookmark">इंडेन्ट (भीतर करें)</string>
     <string name="btn_outdent_bookmark">आउटडेन्ट (बाहर करें)</string>
     <string name="pki_dialog_title">PKI डिजिटल हस्ताक्षर लागू करें</string>
-    <string name="pki_dialog_desc">प्रामाणिकता और छेड़छाड़-सबूत सत्यापित करने के लिए इस दस्तावेज़ पर क्रिप्टोग्राफ़िक हस्ताक्षर करें।</string>
     <string name="pki_keystore_load">की-स्टोर लोड करें (.p12 / .pfx)</string>
     <string name="pki_keystore_loaded">की-स्टोर: %1$s</string>
     <string name="pki_keystore_remove">की-स्टोर हटाएं</string>
     <string name="pki_keystore_password">की-स्टोर पासवर्ड</string>
-    <string name="pki_ephemeral_notice">डिवाइस पर अल्पकालिक RSA-2048 प्रमाणपत्र का उपयोग किया जा रहा है। एंटरप्राइज़ PKI अनुपालन के लिए ऊपर .p12/.pfx की-स्टोर लोड करें।</string>
     <string name="pki_signer_name">हस्ताक्षरकर्ता का नाम</string>
     <string name="pki_reason">कारण</string>
     <string name="pki_location">स्थान</string>
@@ -1300,7 +1287,6 @@
     <string name="placeholder_example_mb">जैसे 1.5</string>
     <string name="markdown_stats_words_chars">%1$d शब्द · %2$d अक्षर</string>
     <string name="metadata_clean_document">स्वच्छ दस्तावेज़ — कोई व्यक्तिगत ट्रैकिंग मेटाडेटा नहीं मिला।</string>
-    <string name="ocr_info_body">स्कैन किए गए दस्तावेज़ों और टेक्स्ट की तस्वीरों को एक अदृश्य, उच्च-सटीकता टेक्स्ट लेयर के साथ अनुक्रमित किया जाएगा। आप नए PDF के अंदर कहीं भी शब्द चुन सकते हैं, कॉपी कर सकते हैं और खोज सकते हैं।</string>
     <string name="select_pdf_extract_images">सभी एम्बेडेड छवियाँ निकालने के लिए एक PDF चुनें।</string>
     <string name="custom_stamp_placeholder">जैसे जाँच की गई, प्रतिलिपि, गोपनीय</string>
     <string name="quick_fill_dialog_text_title">जोड़ने के लिए टेक्स्ट</string>

@@ -88,7 +88,7 @@ tasks.withType<Test>().configureEach {
     systemProperty("benignPdfCorpus", benignCorpus.absolutePath)
 }
 
-val pinnedTesseractSha256 = "ef7a618021f07d98bbebdc99884ffd7c0458e4b89b277f34227c26ab2b00909e"
+val pinnedTesseractSha256 = "43aa9d076ab01519fea8550d7e5352b0e8bc9aee35a7bd35b99cc238ef7a1a1c"
 
 val verifyTesseractAarHash = tasks.register("verifyTesseractAarHash") {
     description = "Enforces executable policy: verifies the vendored Tesseract4Android AAR SHA-256 against pinned cryptographic hash."

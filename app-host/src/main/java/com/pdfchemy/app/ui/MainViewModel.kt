@@ -2055,6 +2055,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         context: Context,
         sourceUri: Uri,
         destUri: Uri,
+        options: com.pdfchemy.app.jail.OcrOptions = com.pdfchemy.app.jail.OcrOptions(),
         onProgress: (current: Int, total: Int) -> Unit = { _, _ -> },
         onComplete: (Boolean) -> Unit
     ) {
@@ -2068,6 +2069,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     context = context,
                     sourceUri = sourceUri,
                     destUri = destUri,
+                    options = options,
                     onProgress = { current, total ->
                         viewModelScope.launch(Dispatchers.Main) {
                             if (ocrProgressRequests.isCurrent(progressTicket)) {
