@@ -24,10 +24,16 @@ import org.junit.runner.RunWith
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.security.MessageDigest
+import java.util.UUID
 
 /** FOLLOW-10: serialized field-value identity aliases must not bypass forensic export. */
 @RunWith(AndroidJUnit4::class)
 class FormValueAliasSecurityTest {
+    private companion object {
+        // Keep all routes together without reusing evidence from a previous instrumentation run.
+        val defaultEvidenceRun = "probe-" + UUID.randomUUID()
+    }
+
     private val secret = "FOLLOW10_PRIVATE_VALUE_482719"
     private val alias = COSName.getPDFName("AlternatePayload")
 
@@ -62,9 +68,15 @@ class FormValueAliasSecurityTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         PDFBoxResourceLoader.init(context)
         val route = (if (search) "search" else "editor") + (if (privateName) "-field-name" else "")
-        val run = InstrumentationRegistry.getArguments().getString("follow10EvidenceRun", "probe")!!
+        val run = InstrumentationRegistry.getArguments().getString("follow10EvidenceRun") ?: defaultEvidenceRun
         require(run.matches(Regex("[a-zA-Z0-9_-]+")))
         val archive = File(context.getExternalFilesDir(null), "follow10/$run").apply { mkdirs() }
+        val inputFile = File(archive, "$route-input.pdf")
+        val outputFile = File(archive, "$route-output.pdf")
+        val receiptFile = File(archive, "$route-receipt.json")
+        check(!inputFile.exists() && !outputFile.exists() && !receiptFile.exists()) {
+            "Evidence already exists for $route in $run"
+        }
         val source = File.createTempFile("follow10_source_", ".pdf", context.cacheDir)
         val output = File.createTempFile("follow10_output_", ".pdf", context.cacheDir)
         val payloadKey = if (privateName) COSName.getPDFName("T") else COSName.V
@@ -73,7 +85,7 @@ class FormValueAliasSecurityTest {
             .put("source_sha256", MessageDigest.getInstance("SHA-256").digest(input).joinToString("") { "%02x".format(it) })
         try {
             source.writeBytes(input)
-            source.copyTo(File(archive, "$route-input.pdf"))
+            source.copyTo(inputFile)
             PDDocument.load(source).use { document ->
                 val catalog = document.documentCatalog
                 val field = catalog.getAcroForm(null)!!.fields.single()
@@ -112,8 +124,8 @@ class FormValueAliasSecurityTest {
             assertFalse("Private value must not remain in serialized $route output",
                 output.readBytes().toString(Charsets.ISO_8859_1).contains(secret))
         } finally {
-            if (output.length() > 0) output.copyTo(File(archive, "$route-output.pdf"))
-            File(archive, "$route-receipt.json").writeText(evidence.toString(2))
+            if (output.length() > 0) output.copyTo(outputFile)
+            receiptFile.writeText(evidence.toString(2))
             source.delete()
             output.delete()
         }
