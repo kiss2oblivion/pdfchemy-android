@@ -17,11 +17,17 @@ import com.pdfchemy.app.logic.DestinationProvenance
 import com.pdfchemy.app.logic.OutputDestination
 import com.pdfchemy.app.logic.OutputPolicy
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class DocumentCreateLauncher(private val action: (String) -> Unit) {
     fun launch(name: String) = action(name)
+}
+
+// Display names can repeat. Each dialog needs its own identity and edit buffer.
+private class CopyPrompt(val folder: Uri, initialName: String) {
+    var name by mutableStateOf(initialName)
 }
 
 /** Output creator tracking explicit provenance: fresh copy vs existing/unknown destination. */
@@ -34,9 +40,7 @@ fun rememberPreferredDocumentDestinationCreator(
     val scope = rememberCoroutineScope()
     val currentResult by rememberUpdatedState(onResult)
     val prefs = remember { context.getSharedPreferences("shrinkpdf_settings", Context.MODE_PRIVATE) }
-    var requestedName by remember { mutableStateOf<String?>(null) }
-    var folderUri by remember { mutableStateOf<Uri?>(null) }
-    var editedName by remember { mutableStateOf("") }
+    var prompt by remember { mutableStateOf<CopyPrompt?>(null) }
     var working by remember { mutableStateOf(false) }
     var pickerName by remember { mutableStateOf("Document.pdf") }
     // ACTION_CREATE_DOCUMENT can return an existing document. A folder grant
@@ -71,35 +75,44 @@ fun rememberPreferredDocumentDestinationCreator(
     fun chooseFolder(name: String) {
         pickerName = name
         working = true
-        systemPicker.launch(null)
+        try {
+            systemPicker.launch(null)
+        } catch (_: android.content.ActivityNotFoundException) {
+            working = false
+            Toast.makeText(context, R.string.error_create_output_folder, Toast.LENGTH_LONG).show()
+            currentResult(null)
+        }
     }
-    if (requestedName != null) {
+    val current = prompt
+    if (current != null) {
+        fun canRespond() = scope.isActive && prompt === current && !working
         AlertDialog(
-            onDismissRequest = { if (!working) { requestedName = null; currentResult(null) } },
+            onDismissRequest = { if (canRespond()) { prompt = null; currentResult(null) } },
             title = { Text(stringResource(R.string.dialog_save_copy_title)) },
             text = {
                 Column {
                     Text(stringResource(R.string.dialog_save_copy_desc))
-                    OutlinedTextField(editedName, { editedName = it }, label = { Text(stringResource(R.string.label_file_name)) }, singleLine = true, enabled = !working)
+                    OutlinedTextField(current.name, { if (canRespond()) current.name = it }, label = { Text(stringResource(R.string.label_file_name)) }, singleLine = true, enabled = !working)
                     if (working) LinearProgressIndicator()
                 }
             },
             confirmButton = {
-                TextButton(enabled = !working && editedName.isNotBlank(), onClick = {
+                TextButton(enabled = !working && current.name.isNotBlank(), onClick = {
+                    if (!canRespond() || current.name.isBlank()) return@TextButton
                     working = true
                     scope.launch(Dispatchers.Main.immediate) {
-                        val uri = folderUri
-                        val name = OutputPolicy.safeName(editedName)
+                        val name = OutputPolicy.safeName(current.name)
                         var created: DocumentFile? = null
                         var handedOff = false
                         try {
                             val result = withContext(Dispatchers.IO) {
                                 runCatching {
-                                    OutputPolicy.createCopy(checkNotNull(DocumentFile.fromTreeUri(context, checkNotNull(uri))), mimeType, name)
+                                    OutputPolicy.createCopy(checkNotNull(DocumentFile.fromTreeUri(context, current.folder)), mimeType, name)
                                         .also { created = it }.uri
                                 }
                             }
-                            working = false; requestedName = null
+                            working = false
+                            prompt = null
                             if (result.isSuccess) {
                                 currentResult(OutputDestination(result.getOrThrow(), DestinationProvenance.FRESH_COPY))
                                 handedOff = true
@@ -120,15 +133,19 @@ fun rememberPreferredDocumentDestinationCreator(
                 }) { Text(stringResource(R.string.action_save_copy)) }
             },
             dismissButton = {
-                TextButton(enabled = !working, onClick = { val name = OutputPolicy.safeName(editedName); requestedName = null; chooseFolder(name) }) { Text(stringResource(R.string.action_choose_folder)) }
+                TextButton(enabled = !working, onClick = {
+                    if (!canRespond()) return@TextButton
+                    prompt = null
+                    chooseFolder(OutputPolicy.safeName(current.name))
+                }) { Text(stringResource(R.string.action_choose_folder)) }
             }
         )
     }
     return DocumentCreateLauncher { name ->
-        if (requestedName == null && !working) {
+        if (scope.isActive && prompt == null && !working) {
             val stored = prefs.getString(OutputPolicy.DIRECTORY_KEY, null)
             if (stored == null) chooseFolder(OutputPolicy.safeName(name))
-            else { folderUri = stored.toUri(); editedName = OutputPolicy.safeName(name); requestedName = editedName }
+            else prompt = CopyPrompt(stored.toUri(), OutputPolicy.safeName(name))
         }
     }
 }

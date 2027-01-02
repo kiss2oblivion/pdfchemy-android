@@ -34,6 +34,14 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.TouchInjectionScope
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
@@ -63,6 +71,15 @@ import java.io.ByteArrayOutputStream
 @OptIn(ExperimentalTestApi::class, ExperimentalCoroutinesApi::class)
 class ReaderNavigationDeviceTest {
     @get:Rule val compose = createComposeRule(effectContext = StandardTestDispatcher())
+
+    // Release with a stationary pointer. A fling in the modal sheet can consume
+    // the next tap even after the nested row has entered the semantics tree.
+    private fun TouchInjectionScope.dragUp(start: Offset, distance: Float) {
+        down(start)
+        for (i in 1..12) moveTo(start - Offset(0f, distance * i / 12f), 16L)
+        repeat(8) { moveTo(start - Offset(0f, distance), 20L) }
+        up()
+    }
 
     @Test fun incomingPdfBatchStagesAndShowsEverySharedDocument() {
         val app = ApplicationProvider.getApplicationContext<Application>()
@@ -94,7 +111,16 @@ class ReaderNavigationDeviceTest {
             compose.waitUntil(10000) { compose.onAllNodesWithText(showFiles).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText(showFiles).performScrollTo().performClick()
             compose.onNodeWithText(first.name).performScrollTo().assertIsDisplayed()
-            compose.onNodeWithText(second.name).performScrollTo().assertIsDisplayed()
+            val nextFile = compose.onNodeWithText(second.name).performScrollTo()
+            if (!nextFile.isDisplayed()) {
+                // A clipped child of AnimatedVisibility may have zero bounds.
+                // Drag from the first visible row instead of targeting the clipped one.
+                compose.onNodeWithText(first.name).performTouchInput {
+                    dragUp(center, 130f * app.resources.displayMetrics.density)
+                }
+                compose.waitForIdle()
+            }
+            try { nextFile.assertIsDisplayed() } finally { compose.evidence("incoming", first, second) }
         } finally {
             compose.runOnUiThread { store.clear() }
             prefs.edit().apply {
@@ -142,6 +168,13 @@ class ReaderNavigationDeviceTest {
         val staged = DocumentStager.stageStream(app, fixture().inputStream(), "pdf")
         val documentId = DocumentIdentity.getOrMigrateDocumentId(app, staged.uri, staged)
         val previousBookmarks = DocumentIdentity.getSavedBookmarks(app, documentId)
+        val outline = kotlinx.coroutines.runBlocking {
+            com.pdfchemy.app.logic.PdfOutlineReader.loadReflowDocument(app, staged.uri, includeSections = false)
+        }
+        val rows = com.pdfchemy.app.logic.ReaderNavigation.flattenOutline(outline.bookmarks)
+        assertEquals(listOf(0, 1, 2, 3), rows.map { it.depth })
+        assertEquals(listOf(1, 2, 2, 2), rows.map { it.bookmark.pageNumber })
+        assertEquals("Nested chapter", rows.last().bookmark.title)
         val store = ViewModelStore()
         val visible = mutableStateOf(true)
         val incoming = MutableStateFlow<Uri?>(staged.uri)
@@ -212,9 +245,27 @@ class ReaderNavigationDeviceTest {
             compose.onNodeWithText(app.getString(R.string.reader_save_page)).performClick()
             expectText(app.getString(R.string.reader_remove_saved_page))
             assertEquals(setOf(0), DocumentIdentity.getSavedBookmarks(app, documentId))
-            compose.onNodeWithText("Nested chapter").performClick()
+            compose.evidence("toc")
+            val nested = compose.onNodeWithText("Nested chapter")
+            if (!nested.isDisplayed()) {
+                val sheet = hasScrollToIndexAction() and hasAnyDescendant(
+                    hasText(app.getString(R.string.reader_remove_saved_page))
+                )
+                compose.onNode(sheet).performTouchInput {
+                    dragUp(Offset(center.x, height * .80f), height * .42f)
+                }
+                // The test dispatcher can leave the list's end-drag coroutine queued
+                // even though the newly visible row already has stable bounds.
+                compose.mainClock.advanceTimeByFrame()
+                compose.waitForIdle()
+                compose.evidence("toc-scrolled")
+            }
+            nested.assertIsDisplayed()
+            compose.onNodeWithText("Nested chapter", useUnmergedTree = true)
+                .performTouchInput { click(center) }
+            compose.evidence("toc-tapped")
             val second = app.getString(R.string.reader_page_indicator, 2, 3)
-            expectText(second)
+            try { expectText(second) } finally { compose.evidence("toc-jump") }
 
             compose.onNodeWithText(second).performClick()
             compose.onNodeWithText(app.getString(R.string.reader_page_thumbnails)).performClick()

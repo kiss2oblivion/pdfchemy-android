@@ -397,7 +397,7 @@ internal object RedactionResources {
     }
 
     /** Each page gets explicit, used-only resources before inherited originals are removed. */
-    fun pruneUnused(document: PDDocument) {
+    fun pruneUnused(document: PDDocument, selection: PageSelectionResources? = null) {
         val visited = Collections.newSetFromMap(IdentityHashMap<COSStream, Boolean>())
         var visitedStreams = 0
         fun filtered(content: PDContentStream, resources: PDResources?, depth: Int = 0): PDResources {
@@ -411,16 +411,18 @@ internal object RedactionResources {
             }
             fun collect(content: PDContentStream, inheritedDepth: Int) {
                 require(inheritedDepth <= SecurityLimits.MAX_GRAPH_DEPTH) { "Resource graph exceeds depth limit" }
-                val parser = PDFStreamParser(content)
-                parser.parse()
                 val operands = mutableListOf<COSBase>()
-                for (token in parser.tokens) {
+                fun accept(token: Any) {
                     if (token is Operator) {
                         when (token.name) {
                             "Do" -> {
                                 val name = operands.lastOrNull() as? COSName
                                 use("XObject", name)
-                                val form = name?.let { resources.getXObject(it) } as? PDFormXObject
+                                val obj = name?.let { resources.getXObject(it) }
+                                if (selection != null) require(operands.size == 1 && obj != null) {
+                                    "Invalid page XObject invocation"
+                                }
+                                val form = obj as? PDFormXObject
                                 // Resource-less Forms resolve names in their invocation's resource scope.
                                 if (form != null && form.resources == null && inheritedForms.add(form.cosObject)) {
                                     require(++visitedStreams <= SecurityLimits.MAX_GRAPH_NODES) { "Resource graph exceeds limit" }
@@ -437,7 +439,17 @@ internal object RedactionResources {
                                 COSName.getPDFName("CS"), COSName.COLORSPACE) as? COSName)
                         }
                         operands.clear()
-                    } else if (token is COSBase) operands.add(token)
+                    } else if (token is COSBase) {
+                        if (selection != null) require(operands.size < SecurityLimits.MAX_GRAPH_NODES)
+                        operands.add(token)
+                    }
+                }
+                if (selection != null) {
+                    selection.read(content, ::accept)
+                } else {
+                    val parser = PDFStreamParser(content)
+                    parser.parse()
+                    for (token in parser.tokens) accept(token)
                 }
             }
             collect(content, depth)
@@ -508,7 +520,7 @@ internal object RedactionResources {
                     pattern.resources = filtered(pattern, requireNotNull(pattern.resources) { "Missing tiling-pattern resources" }, depth + 1)
                 }
             }
-            return PDResources(result)
+            return selection?.select(resources, result) ?: PDResources(result)
         }
         for (page in document.pages) page.resources = filtered(page, page.resources)
         // Explicit resources above prevent inherited dictionaries retaining unused originals.

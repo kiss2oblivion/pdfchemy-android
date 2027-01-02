@@ -188,7 +188,8 @@ data class ReaderStartupResult(
     val bookmarks: List<OutlineBookmark> = emptyList(),
     val showVanguardBlockedDialog: Boolean = false,
     val showVanguardEncryptedDialog: Boolean = false,
-    val showVanguardDamagedDialog: Boolean = false
+    val showVanguardDamagedDialog: Boolean = false,
+    val pageLabels: Map<Int, String> = emptyMap()
 )
 
 object ReaderStartupCoordinator {
@@ -209,9 +210,53 @@ object ReaderStartupCoordinator {
     }
 
     /**
-     * Executes Vanguard threat audit, page-count lookup, and outline extraction strictly
-     * in sequence before returning the ready state. All three operations share the
-     * single-flight `.PdfJailService` worker; publishing [ReaderStartupResult.totalPages]
+     * Navigation is a local candidate until the independent native count succeeds.
+     * No metadata is cached by URI or shared across opens. Oversized outlines and
+     * opens with Vanguard disabled still take the bounded outline-file path.
+     */
+    internal suspend fun prepare(
+        context: android.content.Context,
+        uri: Uri,
+        isVanguardEnabled: Boolean,
+        onVanguardScanningChanged: (Boolean) -> Unit,
+        onRecordHistory: () -> Unit,
+        session: com.pdfchemy.app.sandbox.ReaderSession? = null
+    ): ReaderStartupResult {
+        require(session == null || session.uri == uri)
+        var navigation: ReflowDocumentContract? = null
+        var labels = emptyMap<Int, String>()
+        var pages = 0
+        val result = executeSequentialStartup(
+            isVanguardEnabled = isVanguardEnabled,
+            onVanguardScanningChanged = onVanguardScanningChanged,
+            checkVanguardThreat = {
+                val inspection = PdfGateway.executeEngineTyped<ReaderInspectionContract>(
+                    context, "READER_INSPECT", uri, null, "{}"
+                )
+                navigation = inspection.navigation
+                PdfSanitizerEngine.classify(uri, PdfSanitizerEngine.toReport(inspection.audit))
+            },
+            getPageCount = {
+                pages = session?.pageCount() ?: PdfEditor.getPageCount(context, uri)
+                if (navigation?.let { it.totalPages != pages } == true) 0 else pages
+            },
+            extractOutline = {
+                val data = navigation?.let(PdfOutlineReader::fromContract)
+                    ?: PdfOutlineReader.loadReflowDocument(context, uri, includeSections = false)
+                if (data.totalPages == pages) {
+                    labels = data.pageLabels
+                    data.bookmarks
+                } else emptyList()
+            },
+            onRecordHistory = onRecordHistory
+        )
+        return result.copy(pageLabels = labels)
+    }
+
+    /**
+     * Executes Vanguard threat audit, page-count lookup, and outline acceptance strictly
+     * in sequence before returning the ready state. Reader sessions use the
+     * isolated renderer for the count. Publishing [ReaderStartupResult.totalPages]
      * only after outline extraction completes prevents concurrent page rendering or
      * premature tool handoffs (`Edit`, `Reflow`, etc.) while `.PdfJailService` is busy.
      */

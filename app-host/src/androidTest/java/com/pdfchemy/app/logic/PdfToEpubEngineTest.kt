@@ -124,6 +124,99 @@ class PdfToEpubEngineTest {
     }
 
     @Test
+    fun unevenColumnsKeepCompleteNarrativesInChapterOrder() = runBlocking<Unit> {
+        val input = File.createTempFile("uneven", ".pdf", context.cacheDir)
+        val output = File.createTempFile("uneven", ".epub", context.cacheDir)
+        try {
+            PDDocument().use { pdf -> addUnevenReport(pdf); pdf.save(input) }
+            val original = input.readBytes()
+            input.inputStream().use { source ->
+                output.outputStream().use { target ->
+                    PdfToEpubEngine.pdfToEpub(context, source, target).getOrThrow()
+                }
+            }
+            assertArrayEquals(original, input.readBytes())
+            ZipFile(output).use { zip ->
+                val chapter = zip.readText("OEBPS/chapter_1.xhtml")
+                val markers = listOf("North samples", "morning inspection", "included the control",
+                    "East readings", "second visit", "confirmed by", "Review notes", "South staff",
+                    "supervisor", "signed page", "final report", "West staff", "independent measurements", "End of survey")
+                val order = markers.map { chapter.indexOf(it) }
+                assertTrue(order.first() > 0 && order.zipWithNext().all { (a, b) -> a < b })
+                markers.forEach { assertEquals(chapter.indexOf(it), chapter.lastIndexOf(it)) }
+            }
+        } finally {
+            input.delete()
+            output.delete()
+        }
+    }
+
+    @Test
+    fun twoColumnsReadDownFirstWithLinksInDisplayedCrop() = runBlocking<Unit> {
+        val input = File.createTempFile("columns", ".pdf", context.cacheDir)
+        val output = File.createTempFile("columns", ".epub", context.cacheDir)
+        try {
+            PDDocument().use { document ->
+                val first = PDPage().also(document::addPage)
+                first.cropBox = PDRectangle(32f, 60f, 552f, 660f)
+                val font = PDFBoxResourceLoader.getStream("com/tom_roush/pdfbox/resources/ttf/LiberationSans-Regular.ttf").use {
+                    PDType0Font.load(document, it, true)
+                }
+                PDPageContentStream(document, first).use { cs ->
+                    fun words(text: String, x: Float, y: Float) {
+                        cs.beginText()
+                        cs.setFont(font, 11f)
+                        cs.newLineAtOffset(x, y)
+                        cs.showText(text)
+                        cs.endText()
+                    }
+                    words("Alpha first column text", 62f, 680f)
+                    words("Gamma other column text", 338f, 680f)
+                    words("Beta rom\u00e2n\u0103 \u0219i \u021bar\u0103", 62f, 664f)
+                    words("Delta second column text", 338f, 664f)
+                }
+                first.annotations.add(PDAnnotationLink().apply {
+                    rectangle = PDRectangle(62f, 661f, 118f, 14f)
+                    action = PDActionURI().apply { uri = "https://example.com/column" }
+                })
+                val next = PDPage().also(document::addPage)
+                PDPageContentStream(document, next).use { cs ->
+                    cs.setNonStrokingColor(0, 0, 255)
+                    cs.addRect(80f, 200f, 120f, 150f)
+                    cs.fill()
+                }
+                document.documentCatalog.documentOutline = PDDocumentOutline().apply {
+                    addLast(PDOutlineItem().apply { title = "Results"; destination = PDPageFitDestination().apply { page = first } })
+                    addLast(PDOutlineItem().apply { title = "Chart"; destination = PDPageFitDestination().apply { page = next } })
+                }
+                document.save(input)
+            }
+            val bytes = input.readBytes()
+            input.inputStream().use { source ->
+                output.outputStream().use { target ->
+                    PdfToEpubEngine.pdfToEpub(context, source, target).getOrThrow()
+                }
+            }
+            assertArrayEquals(bytes, input.readBytes())
+            ZipFile(output).use { zip ->
+                val chapter = zip.readText("OEBPS/chapter_1.xhtml")
+                val offsets = listOf("Alpha", "Beta", "Gamma", "Delta").map { chapter.indexOf(it) }
+                assertTrue(offsets.first() > 0 && offsets.zipWithNext().all { (left, right) -> left < right })
+                assertTrue(chapter.contains("<a href=\"https://example.com/column\">Beta rom\u00e2n\u0103 \u0219i \u021bar\u0103</a>"))
+                assertTrue(zip.readText("OEBPS/chapter_2.xhtml").contains("<img "))
+                val nav = zip.readText("OEBPS/nav.xhtml")
+                assertTrue(nav.contains("Results") && nav.contains("Chart"))
+            }
+            androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("officeFixtureRun")?.let { run ->
+                require(run.matches(Regex("[a-zA-Z0-9_-]+")))
+                val dir = File(context.getExternalFilesDir(null), "office-fixtures/$run").apply { mkdirs() }
+                input.copyTo(File(dir, "columns.pdf"))
+                output.copyTo(File(dir, "columns.epub"))
+            }
+        } finally { input.delete(); output.delete() }
+    }
+
+    @Test
     fun pdfToEpubPreservesRichContentAndGroupsByOutline() = runBlocking {
         val source = File(context.cacheDir, "rich_epub_source.pdf")
         PDDocument().use { document ->

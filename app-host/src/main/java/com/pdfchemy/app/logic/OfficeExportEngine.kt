@@ -17,10 +17,17 @@ object OfficeExportEngine {
     suspend fun exportToWord(
         context: Context,
         sourceUri: Uri,
-        destUri: Uri
+        destUri: Uri,
+        recognizeScans: Boolean = true,
+        pageImages: Boolean = false
     ): Result<OfficeExportReport> = withContext(Dispatchers.IO) {
         try {
-            val contract = PdfGateway.executeEngineTyped<OfficeExportContract>(context, "OFFICE_WORD", sourceUri, destUri, "{}")
+            val params = JSONObject().put("recognizeScans", recognizeScans && !pageImages)
+                .put("pageImages", pageImages)
+                .put("language", OcrLanguagePreference.get(context).model)
+            val contract = PdfGateway.executeEngineTyped<OfficeExportContract>(
+                context, "OFFICE_WORD", sourceUri, destUri, params.toString()
+            )
             if (contract.success) {
                 Result.success(
                     OfficeExportReport(
@@ -74,10 +81,12 @@ object OfficeExportEngine {
         context: Context,
         sourceUri: Uri,
         destUri: Uri,
-        editableText: Boolean = false
+        editableText: Boolean = false,
+        includeGraphics: Boolean = false
     ): Result<OfficeExportReport> = withContext(Dispatchers.IO) {
         try {
-            val params = org.json.JSONObject().put("editableText", editableText).toString()
+            val params = JSONObject().put("editableText", editableText)
+                .put("includeGraphics", includeGraphics && editableText).toString()
             val contract = PdfGateway.executeEngineTyped<OfficeExportContract>(context, "OFFICE_PPT", sourceUri, destUri, params)
             if (contract.success) {
                 Result.success(

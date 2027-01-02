@@ -38,8 +38,11 @@
     <string name="visual_diff_preview_unavailable">Önizleme kullanılamıyor.</string>
     <string name="compare_inconclusive_count">Görsel karşılaştırma yapılamayan sayfa sayısı: %1$d</string>
     <string name="banner_office_exporter_desc">Cihazınızda PDF’leri Word, Excel veya PowerPoint biçimine dönüştürün.</string>
-    <string name="info_word_export">Başlıkları, paragrafları, kalın yazıları, resimleri ve sayfa boyutlarını Word’e (.docx) aktarır. Karmaşık düzen ve stiller değişebilir.</string>
-    <string name="info_excel_export">Hücre konumları ve tanınan sayılarla her sayfa için bir Excel sayfası (.xlsx) oluşturur. Birleştirilmiş hücreler ve karmaşık stiller korunmaz.</string>
+    <string name="info_word_export">Düzenlenebilir metni, basit tabloları ve resimleri Word’e aktarır. Düzen değişebilir. OCR, tam sayfa taramaları tanınan metinle değiştirir. Görüntüleri korumak için OCR’yi kapatın.</string>
+    <string name="info_word_page_images">Her PDF sayfasını Word’e resim olarak ekler. Metin ve şekiller ayrı ayrı düzenlenemez. Büyük sayfalardaki ince ayrıntılar bulanıklaşabilir.</string>
+    <string name="pptx_include_images">Resimleri ekle</string>
+    <string name="info_pptx_hybrid">Mümkünse düzenlenebilir metni ve ayrı resimleri korur. Taramalar, döndürülmüş sayfalar, vektör grafikleri ve üst üste binen metinler için sayfanın tamamı tek bir resme dönüşebilir.</string>
+    <string name="info_excel_export">Sayfa başına bir çalışma sayfası. Belirgin kenarlıklar birleştirilmiş hücreleri koruyabilir. Sütunları, değerleri ve biçimi kontrol edin.</string>
     <string name="info_pptx_export">Her sayfayı bir PowerPoint slaydına (.pptx) resim olarak yerleştirir. Metin ve nesneler düzenlenemez.</string>
     <string name="pptx_page_images">Sayfa görüntüleri</string>
     <string name="pptx_editable_text">Düzenlenebilir metin</string>
@@ -80,6 +83,8 @@
     <string name="linearize_header_inconsistent">Tutarsız</string>
     <string name="linearize_header_missing">Yok</string>
     <string name="ocr_info_body">Okunabilir metni olmayan seçili sayfalara görünmez metin ekler. Özgün içeriği korur ve yerleşik çevrimdışı modeli kullanır.</string>
+    <string name="ocr_include_mixed">Karma sayfaları dahil et</string>
+    <string name="ocr_mixed_body">Mevcut metin alanları dışındaki görünür metni çevrimdışı tanır. Önceki OCR korunur. Küçük veya çakışan kelimeler atlanabilir.</string>
     <string name="ocr_page_range_label">OCR sayfaları</string>
     <string name="ocr_page_range_hint">Tümü için boş bırakın veya 1-3, 5 gibi aralıklar girin</string>
     <string name="ocr_quality_label">OCR görüntüleme kalitesi</string>
@@ -87,4 +92,6 @@
     <string name="saved_scans_title">Kayıtlı taramalar</string>
     <string name="saved_scans_description">Tarayıcının kaydettiği PDF’leri aç</string>
     <string name="saved_scans_empty">Bu cihazda kayıtlı tarama yok.</string>
+    <string name="scan_rename">Yeniden adlandır</string>
+    <string name="scan_confirm_delete">Bu özel tarama silinsin mi?</string>
 </resources>

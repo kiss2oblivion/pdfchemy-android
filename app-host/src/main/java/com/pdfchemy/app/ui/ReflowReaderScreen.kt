@@ -64,7 +64,16 @@ import com.pdfchemy.app.logic.OfflineReadAloudSession
 import com.pdfchemy.app.logic.OfflineSpeechUnavailableException
 import com.pdfchemy.app.utils.FileUtils
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+
+private data class ReadyReflow(
+    val source: Uri,
+    val lease: DocumentStager.StagedLease,
+    val title: String?,
+    val data: com.pdfchemy.app.logic.ReflowDocumentData
+)
 
 enum class ReaderTheme(val bg: Color, val text: Color, val label: String) {
     LIGHT(Color(0xFFFFFFFF), Color(0xFF1E293B), "Light"),
@@ -94,14 +103,14 @@ fun ReflowReaderScreen(
     val effectiveInitialUri = initialUri ?: continuityUri
     var requestedUri by remember(effectiveInitialUri) { mutableStateOf(effectiveInitialUri) }
     var requestVersion by remember { mutableIntStateOf(0) }
-    var activeSnapshot by remember { mutableStateOf<DocumentStager.StagedLease?>(null) }
-    var activeSource by remember { mutableStateOf<Uri?>(null) }
+    var active by remember { mutableStateOf<ReadyReflow?>(null) }
+    val activeSnapshot = active?.lease
     val selectedPdfUri = activeSnapshot?.document?.uri
     var showPageJumpDialog by remember { mutableStateOf(false) }
     val documentId = activeSnapshot?.document?.let { DocumentIdentity.formatV2Id(it.sha256) }
-    var reflowSections by remember { mutableStateOf<List<ReflowSection>>(emptyList()) }
-    var bookmarks by remember { mutableStateOf<List<OutlineBookmark>>(emptyList()) }
-    var isScannedOnly by remember { mutableStateOf(false) }
+    val reflowSections = active?.data?.sections.orEmpty()
+    val bookmarks = active?.data?.bookmarks.orEmpty()
+    val isScannedOnly = active?.data?.isScannedOnly == true
     val ocr = remember(context) {
         ReflowOcrCoordinator { uri ->
             val data = PdfOutlineReader.loadReflowDocument(context, uri, ocrMissingText = true)
@@ -122,10 +131,11 @@ fun ReflowReaderScreen(
         val ready = ocrState as? ReflowOcrState.Ready ?: return@LaunchedEffect
         if (ready.uri == selectedPdfUri) {
             val recovered = ready.sections.associateBy { it.pageNumber }
-            reflowSections = reflowSections.map { section ->
+            val owner = active ?: return@LaunchedEffect
+            val updated = owner.data.sections.map { section ->
                 if (section.paragraphs.isEmpty()) recovered[section.pageNumber] ?: section else section
             }
-            isScannedOnly = false
+            active = owner.copy(data = owner.data.copy(sections = updated, isScannedOnly = false))
             ocr.reset()
         }
     }
@@ -299,25 +309,32 @@ fun ReflowReaderScreen(
     )
 
     DisposableEffect(Unit) {
-        onDispose { activeSnapshot?.discard(activeSource) }
+        onDispose { active?.let { it.lease.discard(it.source) } }
     }
 
     LaunchedEffect(requestedUri, requestVersion) {
         val source = requestedUri ?: return@LaunchedEffect
         val version = requestVersion
+        showVanguardDamagedDialog = false
+        showVanguardBlockedDialog = false
+        showVanguardEncryptedDialog = false
+        isVanguardScanning = false
         isLoading = true
         try {
             guardDocumentLoad(onFailure = {
-                if (version == requestVersion) showVanguardDamagedDialog = true
+                if (isActive && version == requestVersion) showVanguardDamagedDialog = true
             }) {
                 val candidate = DocumentStager.stageDocumentCancellationSafe(context, source)
                 var published = false
                 try {
+                    ensureActive()
                     val uri = candidate.document.uri
+                    val title = DocumentStager.displayName(uri)?.takeIf { it.isNotBlank() }
                     if (isVanguardEnabled && !PdfOutlineReader.isEpub(context, uri)) {
                         isVanguardScanning = true
-                        vanguardScanningFileName = com.pdfchemy.app.utils.FileUtils.getFileName(context, uri)
+                        vanguardScanningFileName = title
                         val threat = com.pdfchemy.app.logic.PdfSanitizerEngine.checkVanguardThreat(context, uri)
+                        ensureActive()
                         if (version != requestVersion) return@guardDocumentLoad
                         when (threat) {
                             is com.pdfchemy.app.logic.VanguardThreatResult.Clean -> Unit
@@ -331,23 +348,21 @@ fun ReflowReaderScreen(
                     val data = PdfOutlineReader.loadReflowDocument(context, uri)
                     require(data.totalPages > 0)
                     if (version != requestVersion) return@guardDocumentLoad
-                    val previous = activeSnapshot
-                    val previousSource = activeSource
-                    activeSnapshot = candidate
-                    activeSource = source
-                    reflowSections = data.sections
-                    bookmarks = data.bookmarks
-                    isScannedOnly = data.isScannedOnly
+                    ensureActive()
+                    val previous = active
+                    active = ReadyReflow(source, candidate, title, data)
                     published = true
-                    previous?.discard(if (previous.document.uri == uri) uri else previousSource)
+                    previous?.let { it.lease.discard(if (it.lease.document.uri == uri) uri else it.source) }
                 } finally {
                     if (!published) candidate.discard(source)
                 }
             }
         } finally {
-            isLoading = false
-            isVanguardScanning = false
-            vanguardScanningFileName = null
+            if (isActive && version == requestVersion) {
+                isLoading = false
+                isVanguardScanning = false
+                vanguardScanningFileName = null
+            }
         }
     }
 
@@ -366,7 +381,7 @@ fun ReflowReaderScreen(
         defaultsStore.save(ReaderDefaults(selectedTheme.name, fontSizeSp, useSerifFont, isBionicReading, isDyslexiaSpacing))
     }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
-    val listState = rememberLazyListState()
+    val listState = key(documentId) { rememberLazyListState() }
     var entryPage by rememberSaveable(effectiveInitialUri, initialPageIndex) { mutableStateOf(initialPageIndex) }
 
     LaunchedEffect(listState, documentId, reflowSections.size, hasReadableContent, isRememberPositionEnabled) {
@@ -395,9 +410,9 @@ fun ReflowReaderScreen(
         }
     }
 
-    var isSearchActive by remember { mutableStateOf(false) }
-    var searchQuery by remember { mutableStateOf("") }
-    var currentMatchIndex by remember { mutableIntStateOf(0) }
+    var isSearchActive by remember(activeSnapshot) { mutableStateOf(false) }
+    var searchQuery by remember(activeSnapshot) { mutableStateOf("") }
+    var currentMatchIndex by remember(activeSnapshot) { mutableIntStateOf(0) }
 
     var isTtsBarVisible by remember { mutableStateOf(false) }
     var ttsRate by remember { mutableFloatStateOf(1.0f) }
@@ -717,6 +732,50 @@ fun ReflowReaderScreen(
         )
     }
 
+    val splitActions = configuration.screenWidthDp < 600
+    @Composable
+    fun ReadingActions() {
+        IconButton(onClick = { showReadingControls = false }) { Icon(Icons.Rounded.Fullscreen, "Hide reading controls") }
+        if (bookmarks.isNotEmpty()) {
+            IconButton(onClick = { scope.launch { drawerState.open() } }) {
+                Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = stringResource(R.string.reader_toc_title), tint = selectedTheme.text)
+            }
+        }
+        if (selectedPdfUri != null && reflowSections.isNotEmpty()) {
+            IconButton(onClick = {
+                isTtsBarVisible = !isTtsBarVisible
+                if (isTtsBarVisible && !isTtsPlaying) {
+                    speakParagraph(currentSpeakingIndex)
+                } else if (!isTtsBarVisible) {
+                    speechSession?.stop()
+                }
+            }) {
+                Icon(
+                    if (isTtsPlaying) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeMute,
+                    contentDescription = stringResource(R.string.tts_play),
+                    tint = if (isTtsBarVisible) MaterialTheme.colorScheme.primary else selectedTheme.text
+                )
+            }
+            IconButton(onClick = {
+                isSearchActive = !isSearchActive
+                if (!isSearchActive) searchQuery = ""
+            }) {
+                Icon(
+                    Icons.Rounded.Search,
+                    contentDescription = stringResource(R.string.reader_action_search),
+                    tint = if (isSearchActive) MaterialTheme.colorScheme.primary else selectedTheme.text
+                )
+            }
+        }
+        IconButton(onClick = { forceTabletopMode = !forceTabletopMode }) {
+            Icon(
+                imageVector = if (isTabletopMode) Icons.Rounded.LaptopMac else Icons.Rounded.PhoneAndroid,
+                contentDescription = stringResource(if (isTabletopMode) R.string.flip_fullscreen_mode else R.string.flip_tabletop_mode),
+                tint = if (isTabletopMode) MaterialTheme.colorScheme.primary else selectedTheme.text
+            )
+        }
+    }
+
     ModalNavigationDrawer(
         drawerState = drawerState,
         gesturesEnabled = bookmarks.isNotEmpty(),
@@ -769,9 +828,10 @@ fun ReflowReaderScreen(
                     TopAppBar(
                         title = {
                             Text(
-                                text = if (selectedPdfUri != null) FileUtils.getFileName(context, selectedPdfUri!!) ?: "Reader" else stringResource(R.string.menu_reflow_reader),
+                                text = active?.title ?: stringResource(R.string.menu_reflow_reader),
                                 color = selectedTheme.text,
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         },
                         colors = TopAppBarDefaults.topAppBarColors(
@@ -784,45 +844,7 @@ fun ReflowReaderScreen(
                             }
                         },
                         actions = {
-                            IconButton(onClick = { showReadingControls = false }) { Icon(Icons.Rounded.Fullscreen, "Hide reading controls") }
-                            if (bookmarks.isNotEmpty()) {
-                                IconButton(onClick = { scope.launch { drawerState.open() } }) {
-                                    Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = stringResource(R.string.reader_toc_title), tint = selectedTheme.text)
-                                }
-                            }
-                            if (selectedPdfUri != null && reflowSections.isNotEmpty()) {
-                                IconButton(onClick = {
-                                    isTtsBarVisible = !isTtsBarVisible
-                                    if (isTtsBarVisible && !isTtsPlaying) {
-                                        speakParagraph(currentSpeakingIndex)
-                                    } else if (!isTtsBarVisible) {
-                                        speechSession?.stop()
-                                    }
-                                }) {
-                                    Icon(
-                                        if (isTtsPlaying) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeMute,
-                                        contentDescription = stringResource(R.string.tts_play),
-                                        tint = if (isTtsBarVisible) MaterialTheme.colorScheme.primary else selectedTheme.text
-                                    )
-                                }
-                                IconButton(onClick = {
-                                    isSearchActive = !isSearchActive
-                                    if (!isSearchActive) searchQuery = ""
-                                }) {
-                                    Icon(
-                                        Icons.Rounded.Search,
-                                        contentDescription = stringResource(R.string.reader_action_search),
-                                        tint = if (isSearchActive) MaterialTheme.colorScheme.primary else selectedTheme.text
-                                    )
-                                }
-                            }
-                            IconButton(onClick = { forceTabletopMode = !forceTabletopMode }) {
-                                Icon(
-                                    imageVector = if (isTabletopMode) Icons.Rounded.LaptopMac else Icons.Rounded.PhoneAndroid,
-                                    contentDescription = stringResource(if (isTabletopMode) R.string.flip_fullscreen_mode else R.string.flip_tabletop_mode),
-                                    tint = if (isTabletopMode) MaterialTheme.colorScheme.primary else selectedTheme.text
-                                )
-                            }
+                            if (!splitActions) ReadingActions()
                             IconButton(onClick = { pdfPickerLauncher.launch(arrayOf("application/pdf", "application/epub+zip", "application/zip", "application/octet-stream")) }) {
                                 Icon(Icons.Rounded.FolderOpen, contentDescription = stringResource(R.string.desc_open_file), tint = selectedTheme.text)
                             }
@@ -918,6 +940,13 @@ fun ReflowReaderScreen(
                         }
                     )
 
+                    if (splitActions) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) { ReadingActions() }
+                    }
                     AnimatedVisibility(
                         visible = isSearchActive,
                         enter = expandVertically() + fadeIn(),

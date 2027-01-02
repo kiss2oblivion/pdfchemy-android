@@ -16,11 +16,11 @@ object WorkerResponseValidator {
 
     val KNOWN_OPERATIONS: Set<String> = setOf(
         "DEBUG_IDENTITY", "DEBUG_SCRATCH", "METADATA_READ", "GET_PAGE_COUNT",
-        "SANITIZE_AUDIT", "SANITIZE_CLEAN", "FLATTEN_INSPECT", "CHECK_ENCRYPTION",
+        "SANITIZE_AUDIT", "READER_INSPECT", "SANITIZE_CLEAN", "FLATTEN_INSPECT", "CHECK_ENCRYPTION",
         "LINEARIZE_CHECK", "ARCHIVE_INSPECT", "FONT_INSPECT", "BOOKMARK_READ",
         "ATTACHMENT_LIST", "SEARCH_REDACT", "PLAN_SPLIT_BLANK", "PLAN_SPLIT_BOOKMARKS",
         "ACRO_FORM", "REPAIR_DIAGNOSE", "REPAIR_APPLY", "DESKEW", "IMAGE_ANALYZE",
-        "IMAGE_BOUNDS", "IMAGE_COMPRESS", "IMAGE_TARGET", "IMAGE_LIST", "TEXT_PAGES",
+        "IMAGE_BOUNDS", "IMAGE_COMPRESS", "IMAGE_TARGET", "IMAGE_LIST", "TEXT_PAGES", "COMPARE_PAGES", "READER_CROP",
         "FIND_OCCURRENCES", "REPLACE_ALL", "TEXT_FORMAT", "PDF_TO_MARKDOWN",
         "COMPRESS", "ANALYZE_PDF", "OFFICE_WORD", "OFFICE_EXCEL", "OFFICE_PPT",
         "METADATA_WRITE", "DELETE_PAGES", "ROTATE", "PROTECT", "UNLOCK",
@@ -55,6 +55,9 @@ object WorkerResponseValidator {
         when (operation) {
             "LINEARIZE_OPTIMIZE" -> throw UnsupportedOperationException("Fast Web View generation is not supported by the local engine")
             "ARCHIVE_CONVERT" -> throw UnsupportedOperationException("PDF/A conversion is not supported by the local engine")
+        }
+        if (operation == "READER_INSPECT") {
+            require(targetCount == 0 && rawJson.length <= ReaderInspectionContract.MAX_INLINE_CHARS)
         }
         SecurityLimits.enforceResultSize(rawJson)
 
@@ -126,6 +129,7 @@ object WorkerResponseValidator {
             "METADATA_READ" -> parseMetadataRead(root)
             "GET_PAGE_COUNT" -> parsePageCount(root)
             "SANITIZE_AUDIT" -> parseSanitizeAudit(root)
+            "READER_INSPECT" -> parseReaderInspection(requireObject(root))
             "SANITIZE_CLEAN" -> parseSanitizeClean(root)
             "FLATTEN_INSPECT" -> parseFlattenInspect(root)
             "CHECK_ENCRYPTION" -> parseCheckEncryption(root)
@@ -140,12 +144,34 @@ object WorkerResponseValidator {
             "ACRO_FORM" -> parseAcroForm(root)
             "REPAIR_DIAGNOSE" -> parseRepairDiagnose(root)
             "REPAIR_APPLY" -> parseRepairApply(root)
+            "OCR_PROCESS" -> {
+                val obj = requireObject(root)
+                require(obj.requireBoolean("success"))
+                val count = obj.requireInt("pages", 1, SecurityLimits.MAX_OUTPUT_FILES)
+                val pages = obj.requireString("pageResults", count)
+                require(pages.length == count && pages.all { it in "AENS" } && pages.any { it != 'S' })
+                OcrOutputContract(pages)
+            }
             "DESKEW" -> parseDeskew(root)
             "IMAGE_ANALYZE" -> parseImageAnalyze(root)
             "IMAGE_BOUNDS" -> parseImageBounds(root)
             "IMAGE_COMPRESS", "IMAGE_TARGET" -> parseImageCompression(root)
             "IMAGE_LIST" -> parseImageList(root)
             "TEXT_PAGES" -> parseTextPages(root)
+            "READER_CROP" -> requireObject(root).let { obj ->
+                ReaderCropContract(
+                    obj.requireInt("index", 0, SecurityLimits.MAX_PAGE_COUNT - 1),
+                    com.pdfchemy.app.security.DisplayCrop(
+                        obj.requireDouble("left", -1e7, 1e7).toFloat(),
+                        obj.requireDouble("bottom", -1e7, 1e7).toFloat(),
+                        obj.requireDouble("width", 1.0, 1e7).toFloat(),
+                        obj.requireDouble("height", 1.0, 1e7).toFloat(),
+                        obj.requireInt("rotation", 0, 270)
+                    ),
+                    obj.requireBoolean("correctRaw")
+                )
+            }
+            "COMPARE_PAGES" -> parseComparePages(requireObject(root))
             "FIND_OCCURRENCES" -> parseFindOccurrences(root)
             "REPLACE_ALL" -> parseReplaceAll(root)
             "TEXT_FORMAT" -> parseTextFormat(root)
@@ -163,7 +189,7 @@ object WorkerResponseValidator {
             "CROP", "FLATTEN_APPLY", "REDACT",
             "ATTACHMENT_EXTRACT", "ATTACHMENT_REMOVE", "ATTACHMENT_EMBED", "BOOKLET_GENERATE",
             "WATERMARK", "PAGE_NUMBERS", "BATES_STAMP",
-            "NUP_GENERATE", "OCR_PROCESS",
+            "NUP_GENERATE",
             "SIGNATURE_DIGITAL", "PDF_TO_EPUB", "EPUB_TO_PDF", "EDITOR_EXPORT",
             "SPLIT", "MERGE", "IMAGES_TO_PDF", "PDF_TO_IMAGES", "LAYOUT_RESIZE",
             "LAYOUT_NUP", "HEADER_FOOTER", "GRAYSCALE_CONVERT", "GRAYSCALE_PREVIEW",
@@ -244,6 +270,40 @@ object WorkerResponseValidator {
         return PageCountContract(pageCount = count)
     }
 
+    private fun parseReaderInspection(root: JSONObject): ReaderInspectionContract {
+        val fields = requireObject(root.opt("audit"))
+        require(fields.length() == 11)
+        val audit = parseSanitizeAudit(fields)
+        val threats = audit.jsCount.toLong() + audit.launchActionsCount +
+            audit.otherActionsCount + audit.untrustedUriCount
+        if (audit.parseFailed || audit.isEncrypted) {
+            require(!(audit.parseFailed && audit.isEncrypted))
+            require(!audit.parseFailed || threats == 0L)
+            require(audit.threatsFound.toLong() == maxOf(1L, threats))
+        } else {
+            require(threats == audit.threatsFound.toLong()) { "Inconsistent Reader audit" }
+        }
+        val mode = root.requireString("mode", maxLength = 8)
+        require(root.length() == if (mode == "inline") 3 else 2)
+        require(if (audit.isClean) mode == "inline" || mode == "deferred" else mode == "blocked")
+        val navigation = if (mode == "inline") {
+            val obj = requireObject(root.opt("navigation"))
+            require(obj.length() == 5 && obj.has("pageLabels"))
+            obj.requireArray("sections", 0)
+            val data = parseOutlineObject(obj)
+            require(data.totalPages > 0 && !data.isScannedOnly)
+            fun checkPages(items: List<OutlineBookmarkContract>) {
+                for (item in items) {
+                    require(item.pageNumber in 1..data.totalPages)
+                    checkPages(item.children)
+                }
+            }
+            checkPages(data.bookmarks)
+            data
+        } else null
+        return ReaderInspectionContract(audit, navigation)
+    }
+
     private fun parseSanitizeAudit(root: Any?): SanitizeAuditContract {
         val obj = requireObject(root)
         require(obj.length() > 0) { "Empty SANITIZE_AUDIT response is invalid" }
@@ -305,8 +365,8 @@ object WorkerResponseValidator {
 
     private fun parseFlattenInspect(root: Any?): FlattenInspectContract {
         val obj = requireObject(root)
-        val fieldCount = obj.requireInt("fieldCount", min = 0)
-        val annotationCount = obj.requireInt("annotationCount", min = 0)
+        val fieldCount = obj.requireInt("fieldCount", min = 0, max = SecurityLimits.MAX_FORM_FIELDS)
+        val annotationCount = obj.requireInt("annotationCount", min = 0, max = SecurityLimits.MAX_GRAPH_NODES)
         val hasSignatures = obj.requireBoolean("hasSignatures")
         return FlattenInspectContract(
             fieldCount = fieldCount,
@@ -456,27 +516,21 @@ object WorkerResponseValidator {
         return PlanSplitBookmarksContract(success = true, groups = groups)
     }
 
-    private fun parseGroupsArray(groupsArr: JSONArray): List<List<String>> {
-        val groups = mutableListOf<List<String>>()
-        for (i in 0 until groupsArr.length()) {
-            val item = groupsArr.get(i)
-            if (item is JSONArray) {
-                require(item.length() <= 100) { "Group range item count exceeded" }
-                val inner = mutableListOf<String>()
-                for (j in 0 until item.length()) {
-                    val s = item.getString(j)
-                    require(s.length <= 64) { "Range string exceeds 64 chars" }
-                    inner.add(s)
+    private fun parseGroupsArray(groupsArr: JSONArray): List<List<Int>> {
+        require(groupsArr.length() in 1..SecurityLimits.MAX_BATCH_FDS)
+        var previous = -1
+        return List(groupsArr.length()) { i ->
+            val group = groupsArr.get(i)
+            require(group is JSONArray && group.length() in 1..100) { "Invalid split group" }
+            List(group.length()) { j ->
+                val index = group.get(j)
+                require(index is Int && index in 0 until SecurityLimits.MAX_PAGE_COUNT && index > previous) {
+                    "Split pages must be ordered, unique zero-based integers"
                 }
-                groups.add(inner)
-            } else if (item is String) {
-                require(item.length <= 64) { "Range string exceeds 64 chars" }
-                groups.add(listOf(item))
-            } else {
-                throw IllegalArgumentException("Invalid group element type: ${item?.javaClass?.name}")
+                previous = index
+                index
             }
         }
-        return groups
     }
 
     private fun parseAcroForm(root: Any?): OperationContract {
@@ -550,13 +604,18 @@ object WorkerResponseValidator {
         val sourcePages = obj.requireInt("sourcePages", min = 0, max = SecurityLimits.MAX_PAGE_COUNT)
         val pages = obj.requireInt("recoveredPages", min = 1, max = SecurityLimits.MAX_PAGE_COUNT)
         require(obj.requireBoolean("rebuildVerified")) { "REPAIR_APPLY output was not reopened and verified" }
+        // Older rebuilds only checked the page tree. They carry no evidence of readable content.
+        val checks = if (obj.has("pageChecks")) obj.requireString("pageChecks", pages) else "U".repeat(pages)
+        require(checks.length == pages && checks.all { it in "RDUF" })
+        require(checks.count { it != 'U' } <= SecurityLimits.MAX_REPAIR_CHECKS)
         return RepairApplyContract(
             success = true,
             sourcePages = sourcePages,
             recoveredPages = pages,
             headerRestored = obj.requireBoolean("headerRestored"),
             eofRestored = obj.requireBoolean("eofRestored"),
-            rebuildVerified = true
+            rebuildVerified = true,
+            pageChecks = checks
         )
     }
 
@@ -702,6 +761,32 @@ object WorkerResponseValidator {
             ))
         }
         return ImageListContract(images = list)
+    }
+
+    private fun parseComparePages(root: JSONObject): ComparePagesContract {
+        val first = root.requireInt("firstPage", 1, SecurityLimits.MAX_PAGE_COUNT)
+        val texts = root.requireArray("pages", ComparePagesContract.MAX_PAGES)
+        val boxes = root.requireArray("geometry", ComparePagesContract.MAX_PAGES)
+        require(texts.length() in 1..(SecurityLimits.MAX_PAGE_COUNT - first + 1))
+        require(texts.length() == boxes.length())
+        require((0 until texts.length()).all { texts.get(it) is String })
+        fun box(obj: JSONObject): CompareBox {
+            fun coordinate(name: String) = obj.requireDouble(name, -10_000_000.0, 10_000_000.0)
+            val bounds = CompareBox(coordinate("left"), coordinate("bottom"), coordinate("right"), coordinate("top"))
+            require(bounds.left < bounds.right && bounds.bottom < bounds.top)
+            return bounds
+        }
+        val geometry = List(boxes.length()) { index ->
+            val item = requireObject(boxes.get(index))
+            val media = box(item.requireObject("media"))
+            val crop = box(item.requireObject("crop"))
+            require(crop.left >= media.left && crop.bottom >= media.bottom &&
+                crop.right <= media.right && crop.top <= media.top)
+            val rotation = item.requireInt("rotation", 0, 270)
+            require(rotation % 90 == 0)
+            CompareGeometry(media, crop, rotation, item.requireDouble("userUnit", 0.000001, 75_000.0))
+        }
+        return ComparePagesContract(first, parseTextPages(texts).pages, geometry)
     }
 
     private fun parseTextPages(root: Any?): TextPagesContract {
@@ -895,7 +980,10 @@ object WorkerResponseValidator {
         val trailing = tokener.nextClean()
         require(trailing == '\u0000') { "Trailing non-whitespace in outline JSON: '$trailing'" }
 
-        val obj = requireObject(root)
+        return parseOutlineObject(requireObject(root))
+    }
+
+    private fun parseOutlineObject(obj: JSONObject): ReflowDocumentContract {
         require(!obj.has("error")) { "Worker reported error in outline file" }
 
         val sectionsArr = obj.requireArray("sections", maxItems = 2000)
@@ -923,6 +1011,8 @@ object WorkerResponseValidator {
             if (arr.length() == 0) return emptyList()
             require(currentDepth <= SecurityLimits.MAX_OUTLINE_CHILD_DEPTH) { "Bookmark tree exceeds the outline depth limit" }
             val list = mutableListOf<OutlineBookmarkContract>()
+            // At the last wire level only, deeper rows are encoded as a bounded preorder.
+            val levels = mutableListOf(list)
             for (i in 0 until arr.length()) {
                 totalBookmarks++
                 require(totalBookmarks <= SecurityLimits.MAX_OUTLINE_BOOKMARKS) { "Too many outline bookmarks" }
@@ -932,7 +1022,20 @@ object WorkerResponseValidator {
                 val children = if (b.has("children") && !b.isNull("children")) {
                     parseBookmarks(b.getJSONArray("children"), currentDepth + 1)
                 } else emptyList()
-                list.add(OutlineBookmarkContract(title = title, pageNumber = page, children = children))
+                if (currentDepth == SecurityLimits.MAX_OUTLINE_CHILD_DEPTH) {
+                    require(!b.has("children")) { "Unexpected children at outline depth limit" }
+                    val extra = if (b.has("extraDepth")) b.requireInt(
+                        "extraDepth", min = 1, max = SecurityLimits.MAX_READER_OUTLINE_DEPTH - currentDepth
+                    ) else 0
+                    require(extra < levels.size) { "Outline row has no parent" }
+                    while (levels.size > extra + 1) levels.removeAt(levels.lastIndex)
+                    val descendants = mutableListOf<OutlineBookmarkContract>()
+                    levels[extra].add(OutlineBookmarkContract(title, page, descendants))
+                    levels.add(descendants)
+                } else {
+                    require(!b.has("extraDepth")) { "Unexpected outline indentation" }
+                    list.add(OutlineBookmarkContract(title = title, pageNumber = page, children = children))
+                }
             }
             return list
         }

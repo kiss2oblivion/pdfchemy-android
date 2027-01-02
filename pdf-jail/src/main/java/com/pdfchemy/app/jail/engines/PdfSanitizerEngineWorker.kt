@@ -10,31 +10,56 @@ import java.io.File
 import com.pdfchemy.app.jail.boundedFileOutput
 
 object PdfSanitizerEngineWorker {
-    fun audit(sourceFd: ParcelFileDescriptor): String = try {
-        FileInputStream(sourceFd.fileDescriptor).use { PDDocument.load(it, "", com.pdfchemy.app.jail.JailMemory.settings()) }.use { document ->
-            val f = ActiveContentScrubber.inspect(document)
-            val metadata = PdfPrivacyCleanup.hasMetadata(document)
-            val executableThreats = f.javascript + f.launches + f.actions + f.untrustedUris
-            JSONObject().put("threatsFound", executableThreats).put("isClean", executableThreats == 0)
-                .put("jsCount", f.javascript).put("launchActionsCount", f.launches).put("otherActionsCount", f.actions).put("untrustedUriCount", f.untrustedUris).put("attachmentCount", f.attachments).put("uriCount", f.uris)
-                .put("hasMetadata", metadata).put("isEncrypted", document.isEncrypted).put("parseFailed", false).toString()
+    fun audit(sourceFd: ParcelFileDescriptor): String = inspect(sourceFd, reader = false)
+
+    fun inspectReader(sourceFd: ParcelFileDescriptor): String = inspect(sourceFd, reader = true)
+
+    private fun inspect(sourceFd: ParcelFileDescriptor, reader: Boolean): String {
+        fun respond(audit: JSONObject, clean: PDDocument? = null): String {
+            if (!reader) return audit.toString()
+            val envelope = JSONObject().put("audit", audit)
+            if (clean == null) return envelope.put("mode", "blocked").toString()
+            // Never send a large outline through Binder. The ordinary FD operation
+            // remains available after the host has checked the audit and native count.
+            val navigation = try {
+                PdfOutlineReaderWorker.navigation(clean)
+            } catch (cancelled: java.util.concurrent.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Optional navigation may be malformed. Preserve the existing separate
+                // lookup. readReaderDocument still rejects any scratch failure.
+                return envelope.put("mode", "deferred").toString()
+            }
+            val result = envelope.put("mode", "inline").put("navigation", navigation).toString()
+            if (result.length <= com.pdfchemy.app.logic.ReaderInspectionContract.MAX_INLINE_CHARS) return result
+            envelope.remove("navigation")
+            return envelope.put("mode", "deferred").toString()
         }
-    } catch (e: Exception) {
-        val isEncrypted = e is InvalidPasswordException
-        JSONObject()
-            .put("threatsFound", 1)
-            .put("isClean", false)
-            .put("jsCount", 0)
-            .put("launchActionsCount", 0)
-            .put("otherActionsCount", 0)
-            .put("untrustedUriCount", 0)
-            .put("attachmentCount", 0)
-            .put("uriCount", 0)
-            .put("hasMetadata", false)
-            .put("isEncrypted", isEncrypted)
-            .put("parseFailed", !isEncrypted)
-            .toString()
+        return try {
+            readReaderDocument(sourceFd) { document ->
+                val f = ActiveContentScrubber.inspect(document)
+                val metadata = PdfPrivacyCleanup.hasMetadata(document)
+                val executableThreats = f.javascript + f.launches + f.actions + f.untrustedUris
+                val encrypted = document.isEncrypted
+                val clean = executableThreats == 0 && !encrypted
+                val report = JSONObject().put("threatsFound", if (encrypted) maxOf(1, executableThreats) else executableThreats)
+                    .put("isClean", clean).put("jsCount", f.javascript).put("launchActionsCount", f.launches)
+                    .put("otherActionsCount", f.actions).put("untrustedUriCount", f.untrustedUris)
+                    .put("attachmentCount", f.attachments).put("uriCount", f.uris)
+                    .put("hasMetadata", metadata).put("isEncrypted", encrypted).put("parseFailed", false)
+                respond(report, if (clean) document else null)
+            }
+        } catch (cancelled: java.util.concurrent.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            val encrypted = e is InvalidPasswordException
+            respond(JSONObject().put("threatsFound", 1).put("isClean", false)
+                .put("jsCount", 0).put("launchActionsCount", 0).put("otherActionsCount", 0)
+                .put("untrustedUriCount", 0).put("attachmentCount", 0).put("uriCount", 0)
+                .put("hasMetadata", false).put("isEncrypted", encrypted).put("parseFailed", !encrypted))
+        }
     }
+
     fun sanitize(sourceFd: ParcelFileDescriptor, targetFd: ParcelFileDescriptor, paramsJson: String): String {
         val p = JSONObject(paramsJson)
         val purgeJs = p.optBoolean("purgeJs", true)

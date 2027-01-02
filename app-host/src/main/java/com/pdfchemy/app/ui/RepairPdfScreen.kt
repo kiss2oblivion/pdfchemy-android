@@ -37,6 +37,7 @@ fun RepairPdfScreen(
     initialUri: Uri? = null,
     onBack: () -> Unit
 ) {
+    SecureScreenContent()
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     BackHandler { onBack() }
@@ -73,32 +74,37 @@ fun RepairPdfScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            diagnostic = null
-            diagnosisFailed = false
-            selectedPdfUri = uri
+            if (uri != selectedPdfUri && !isProcessing) selectedPdfUri = uri
         }
     }
 
+    fun coverage(result: RepairResult) = context.getString(
+        R.string.repair_check_counts, result.readable, result.damaged, result.failed, result.unverified, result.missing
+    )
+
     val saveFileLauncher = rememberPreferredDocumentCreator("application/pdf") { destUri ->
-        if (destUri != null && selectedPdfUri != null) {
+        val source = selectedPdfUri
+        if (destUri != null && source != null && !isProcessing) {
+            isProcessing = true
             coroutineScope.launch {
-                isProcessing = true
                 val result = PdfRepairEngine.repairPdf(
                     context = context,
-                    sourcePdfUri = selectedPdfUri!!,
+                    sourcePdfUri = source,
                     destPdfUri = destUri
                 )
                 isProcessing = false
 
                 if (result.isSuccess) {
                     val repaired = result.getOrThrow()
-                    repairResult = repaired
-                    repairedUri = destUri
-                    viewModel.notifySuccess(
-                        context.getString(R.string.title_repair_success),
-                        context.getString(R.string.desc_repair_success, repaired.recoveredPages),
-                        destUri
-                    )
+                    if (source == selectedPdfUri) {
+                        repairResult = repaired
+                        repairedUri = destUri
+                    }
+                    if (repaired.partial) {
+                        viewModel.notifyRecoveryWarning(context.getString(R.string.repair_partial), coverage(repaired), destUri)
+                    } else {
+                        viewModel.notifySuccess(context.getString(R.string.repair_reopened), coverage(repaired), destUri)
+                    }
                 } else {
                     viewModel.showErrorToast(
                         context.getString(R.string.error_repair_failed),
@@ -127,7 +133,7 @@ fun RepairPdfScreen(
                                 val summary = buildString {
                                     appendLine("PDF Header: ${if (diag.hasValidHeader) "Valid (%PDF-)" else "Corrupted / Missing"}")
                                     appendLine("EOF Marker: ${if (diag.hasValidEof) "Valid (%%EOF)" else "Truncated / Missing"}")
-                                    appendLine("Readable Pages: ${diag.recoveredPages}")
+                                    appendLine("Pages in original page tree ${diag.recoveredPages}")
                                     appendLine("Page Tree: ${if (diag.pageTreeReadable) "Readable" else "Not readable before normalization"}")
                                     if (diag.issueSummary.isNotBlank()) {
                                         appendLine("Issues: ${diag.issueSummary}")
@@ -312,7 +318,20 @@ fun RepairPdfScreen(
             repairResult?.let { repaired ->
                 Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(stringResource(R.string.repair_verified_output), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text(stringResource(if (repaired.partial) R.string.repair_partial else R.string.repair_reopened),
+                            style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text(coverage(repaired))
+                        Text(stringResource(R.string.repair_scope), style = MaterialTheme.typography.bodySmall)
+                        repaired.pageChecks.forEachIndexed { index, status ->
+                            if (status != 'U') {
+                                val label = when (status) {
+                                    'R' -> R.string.repair_readable_page
+                                    'D' -> R.string.repair_damaged_page
+                                    else -> R.string.repair_failed_page
+                                }
+                                Text(stringResource(label, index + 1), style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
                         Text(stringResource(R.string.repair_before_after_pages, repaired.sourcePages, repaired.recoveredPages))
                         Text(
                             stringResource(

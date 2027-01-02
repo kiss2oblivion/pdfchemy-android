@@ -84,7 +84,9 @@ class PdfJailService : Service() {
                 JailScratch.close()
             }
             runCatching {
-                if (failure != null) callback.onFailure(400, failure.message ?: "Worker failed")
+                if (failure is com.pdfchemy.app.logic.OcrPageFailure) {
+                    callback.onFailure(com.pdfchemy.app.logic.OcrPageFailure.CODE, failure.outcomes)
+                } else if (failure != null) callback.onFailure(400, failure.message ?: "Worker failed")
                 else {
                     callback.onSuccess(requireNotNull(result))
                     if (com.pdfchemy.pdfjail.BuildConfig.DEBUG && result.contains("\"duplicateSuccess\":true")) {
@@ -391,11 +393,17 @@ class PdfJailService : Service() {
             "FLATTEN_APPLY" -> com.pdfchemy.app.jail.engines.PdfFlattenEngineWorker.flatten(this@PdfJailService, sourceFd!!, targetFd!!, paramsJson)
             "REDACT" -> com.pdfchemy.app.jail.engines.PdfRedactionEngineWorker.execute(this@PdfJailService, sourceFd, targetFd, paramsJson, rendererBinder)
             "SEARCH_REDACT" -> com.pdfchemy.app.jail.engines.PdfRedactionEngineWorker.searchTargets(this@PdfJailService, sourceFd!!, paramsJson)
-            "OFFICE_WORD" -> com.pdfchemy.app.jail.engines.OfficeExportEngineWorker.exportToWord(this@PdfJailService, sourceFd!!, targetFd!!)
+            "OFFICE_WORD" -> com.pdfchemy.app.jail.engines.OfficeExportEngineWorker.exportToWord(
+                this@PdfJailService, sourceFd!!, targetFd!!, paramsJson
+            )
             "OFFICE_EXCEL" -> com.pdfchemy.app.jail.engines.OfficeExportEngineWorker.exportToExcel(this@PdfJailService, sourceFd!!, targetFd!!)
             "OFFICE_PPT" -> com.pdfchemy.app.jail.engines.OfficeExportEngineWorker.exportToPowerPoint(
                 this@PdfJailService, sourceFd!!, targetFd!!, rendererBinder,
-                editableText = org.json.JSONObject(paramsJson).optBoolean("editableText")
+                editableText = org.json.JSONObject(paramsJson).optBoolean("editableText"),
+                includeGraphics = org.json.JSONObject(paramsJson).let {
+                    if (it.has("includeGraphics")) it.get("includeGraphics") as? Boolean
+                        ?: error("Invalid presentation mode") else false
+                }
             )
             "ATTACHMENT_LIST" -> com.pdfchemy.app.jail.engines.PdfAttachmentEngineWorker.listAttachments(sourceFd!!)
             "ATTACHMENT_EXTRACT" -> com.pdfchemy.app.jail.engines.PdfAttachmentEngineWorker.extractAttachment(sourceFd!!, targetFd!!, paramsJson)
@@ -407,6 +415,10 @@ class PdfJailService : Service() {
             "PAGE_NUMBERS" -> com.pdfchemy.app.jail.engines.PdfStampAndNumberWorker.applyPageNumbers(sourceFd!!, targetFd!!, paramsJson)
             "BATES_STAMP" -> com.pdfchemy.app.jail.engines.PdfStampAndNumberWorker.applyBatesStamping(sourceFd!!, targetFd!!, paramsJson)
             "SANITIZE_AUDIT" -> com.pdfchemy.app.jail.engines.PdfSanitizerEngineWorker.audit(sourceFd!!)
+            "READER_INSPECT" -> {
+                require(targetFd == null && paramsJson == "{}")
+                com.pdfchemy.app.jail.engines.PdfSanitizerEngineWorker.inspectReader(requireNotNull(sourceFd))
+            }
             "SANITIZE_CLEAN" -> com.pdfchemy.app.jail.engines.PdfSanitizerEngineWorker.sanitize(sourceFd!!, targetFd!!, paramsJson)
             "REPAIR_DIAGNOSE" -> com.pdfchemy.app.jail.engines.PdfRepairEngineWorker.diagnose(sourceFd!!)
             "REPAIR_APPLY" -> com.pdfchemy.app.jail.engines.PdfRepairEngineWorker.repair(sourceFd!!, targetFd!!)
@@ -420,7 +432,7 @@ class PdfJailService : Service() {
                 val authorName = json.optString("authorName", "Unknown Author")
                 val success = capabilityInput(sourceFd!!.fileDescriptor).use { input ->
                     boundedFileOutput(targetFd!!.fileDescriptor).use { output ->
-                        com.pdfchemy.app.jail.engines.PdfToEpubEngine.pdfToEpub(this@PdfJailService, input, output, bookTitle, authorName).getOrThrow()
+                        com.pdfchemy.app.jail.engines.PdfToEpubEngine.pdfToEpub(this@PdfJailService, sourceFd, input, output, bookTitle, authorName).getOrThrow()
                     }
                 }
                 org.json.JSONObject().put("isSuccess", success).toString()

@@ -57,6 +57,56 @@ class OcrProgressIntegrationTest {
         } finally { source.delete(); output.delete() }
     }
 
+    @Test(timeout = 120000)
+    fun invalidThirdPageReportsTheFailureWithoutPublishingAPartialCopy() = runBlocking<Unit> {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        PDFBoxResourceLoader.init(app)
+        val source = File.createTempFile("ocr_page_failure_", ".pdf", app.cacheDir)
+        val output = File.createTempFile("ocr_no_partial_", ".pdf", app.cacheDir)
+        val store = androidx.lifecycle.ViewModelStore()
+        try {
+            PDDocument().use { document ->
+                repeat(5) { index ->
+                    val page = PDPage(PDRectangle(300f, 400f)).also(document::addPage)
+                    if (index == 2) {
+                        page.cosObject.setInt(com.tom_roush.pdfbox.cos.COSName.USER_UNIT, 0)
+                        PDPageContentStream(document, page).use { cs ->
+                            cs.addRect(30f, 60f, 68f, 44f)
+                            cs.fill()
+                        }
+                    }
+                }
+                document.save(source)
+            }
+            val original = source.readBytes()
+            val completed = CompletableDeferred<Boolean>()
+            val progress = mutableListOf<Int>()
+            val model = kotlinx.coroutines.withContext(Dispatchers.Main) {
+                val instance = com.pdfchemy.app.ui.MainViewModel(app)
+                store.put("ocr-failure", instance)
+                instance.createSearchablePdf(
+                    app, Uri.fromFile(source), Uri.fromFile(output),
+                    com.pdfchemy.app.jail.OcrOptions(pageRange = "2-4", renderScale = 3f),
+                    onProgress = { current, _ -> progress.add(current) }
+                ) { completed.complete(it) }
+                instance
+            }
+            assertFalse(completed.await())
+            assertArrayEquals(original, source.readBytes())
+            assertEquals(0L, output.length())
+            val error = model.uiState.value as com.pdfchemy.app.ui.MainViewModel.UiState.Error
+            assertEquals(listOf(0, 1), progress)
+            // Page 2 had no text, page 3 failed, page 4 was not reached.
+            // Check the user-facing source page and counts, never a worker message.
+            val numbers = Regex("\\p{Nd}+").findAll(error.message).map { it.value.toInt() }.toList()
+            assertEquals(listOf(3, 1, 1, 0, 0, 1, 2), numbers)
+        } finally {
+            kotlinx.coroutines.withContext(Dispatchers.Main) { store.clear() }
+            source.delete()
+            output.delete()
+        }
+    }
+
     @Test(timeout=60000) fun cancellationAfterAdmissionCannotPublishOutputOrLateProgress() = runBlocking<Unit> {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val source = File.createTempFile("ux_ocr_cancel_", ".pdf", context.cacheDir)

@@ -12,9 +12,10 @@ import com.pdfchemy.app.utils.ResourceTransferOwner
 import com.pdfchemy.app.jail.BoundedWorkerStorage
 
 object NativeRendererCoordinator {
-    private suspend fun stageRenderedPixels(
+    internal suspend fun stageRenderedPixels(
         context: Context,
         owner: ResourceTransferOwner<android.graphics.Bitmap>,
+        maxBytes: Long = SecurityLimits.MAX_RENDER_PIXELS * 4,
         render: suspend (ParcelFileDescriptor) -> Unit
     ) = NativeRendererAccess.withPermit {
         BoundedWorkerStorage(context, timeoutMs = SecurityLimits.RENDER_DEADLINE_MS).use { storage ->
@@ -22,7 +23,10 @@ object NativeRendererCoordinator {
             sink.writer.use { render(it) }
             storage.snapshotCancellable(sink.id).use { snapshot ->
                 ParcelFileDescriptor.AutoCloseInputStream(snapshot).use { input ->
-                    PixelWire.read(input)?.let(owner::stage)
+                    val coroutine = currentCoroutineContext()
+                    PixelWire.read(input.buffered(), requireEnd = true, maxBytes = maxBytes) {
+                        coroutine.ensureActive()
+                    }?.let(owner::stage)
                 }
             }
         }

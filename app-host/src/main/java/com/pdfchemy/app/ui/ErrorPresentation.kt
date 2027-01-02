@@ -15,6 +15,15 @@ object ErrorPresentation {
             else -> Recovery.OPERATION
         }
     }
+    fun message(context: Context, state: MainViewModel.UiState.Error): String {
+        val report = state.ocrReport ?: return message(context, state.message)
+        return ocrPageMessage(context, report)
+    }
+
+    fun ocrPageMessage(context: Context, report: com.pdfchemy.app.logic.OcrPageFailure): String =
+        context.getString(R.string.error_ocr_page, report.pageNumber, report.failed, report.unprocessed,
+            report.recognized, report.existing, report.noText, report.skipped)
+
     fun message(context: Context, detail: String): String {
         val recoveryMessages = listOf(R.string.error_password_recovery, R.string.error_storage_recovery,
             R.string.document_load_recovery, R.string.document_damaged_recovery, R.string.error_operation_recovery)

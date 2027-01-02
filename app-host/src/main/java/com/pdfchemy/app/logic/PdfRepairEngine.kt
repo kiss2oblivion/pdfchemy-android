@@ -5,6 +5,7 @@ import android.net.Uri
 
 import com.pdfchemy.app.utils.AppLogger
 import com.pdfchemy.app.utils.FileUtils
+
 data class RepairDiagnostic(
     val hasValidHeader: Boolean = false,
     val hasValidEof: Boolean = false,
@@ -20,8 +21,16 @@ data class RepairResult(
     val recoveredPages: Int,
     val headerRestored: Boolean,
     val eofRestored: Boolean,
-    val rebuildVerified: Boolean
-)
+    val rebuildVerified: Boolean,
+    val pageChecks: String
+) {
+    val readable get() = pageChecks.count { it == 'R' }
+    val damaged get() = pageChecks.count { it == 'D' }
+    val unverified get() = pageChecks.count { it == 'U' }
+    val failed get() = pageChecks.count { it == 'F' }
+    val missing get() = (sourcePages - recoveredPages).coerceAtLeast(0)
+    val partial get() = readable != recoveredPages || sourcePages != recoveredPages
+}
 
 object PdfRepairEngine {
 
@@ -55,6 +64,7 @@ object PdfRepairEngine {
                 )
             )
         } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
             AppLogger.e("PdfRepairEngine: Error diagnosing PDF", e)
             return Result.failure(e)
         }
@@ -79,21 +89,16 @@ object PdfRepairEngine {
                 "{}"
             )
 
-            val historyRepo = HistoryRepository(context)
-            historyRepo.addHistoryItem(
-                destPdfUri,
-                FileUtils.getFileName(context, destPdfUri) ?: "repaired.pdf",
-                "Repaired Corrupted PDF"
-            )
-
             return Result.success(RepairResult(
                 sourcePages = contract.sourcePages,
                 recoveredPages = contract.recoveredPages,
                 headerRestored = contract.headerRestored,
                 eofRestored = contract.eofRestored,
-                rebuildVerified = contract.rebuildVerified
+                rebuildVerified = contract.rebuildVerified,
+                pageChecks = contract.pageChecks
             ))
         } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
             AppLogger.e("PdfRepairEngine: Error repairing PDF", e)
             return Result.failure(e)
         }

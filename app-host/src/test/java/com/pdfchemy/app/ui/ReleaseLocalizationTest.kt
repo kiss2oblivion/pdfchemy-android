@@ -30,6 +30,26 @@ class ReleaseLocalizationTest {
         assertFalse("Escaped quotes must not appear to users", help.contains("\\\""))
     }
 
+    @Test fun ocrDialogShowsOnlyValidatedCountsInEveryLocale() {
+        val options = com.pdfchemy.app.jail.OcrOptions(pageRange = "2-4,6-7")
+        val report = com.pdfchemy.app.logic.OcrPageFailure.validated("SAENSFUS", options)
+        val state = MainViewModel.UiState.Error("private input", ocrReport = report)
+        val fallback = MainViewModel.UiState.Error("private input")
+        val english = ErrorPresentation.message(context("en"), state)
+        for (tag in listOf("en", "de", "fr", "es", "it", "pt", "pt-BR", "nl", "ro", "pl", "tr", "ru", "hi", "id", "ar", "vi", "th", "ja", "ko", "zh-CN", "zh-TW")) {
+            val localized = context(tag)
+            val actual = ErrorPresentation.message(localized, state)
+            val progress = localized.getString(R.string.ocr_pages_completed, 1, 3)
+            assertFalse("Unexpected raw message for $tag", actual.contains("private input") ||
+                ErrorPresentation.message(localized, fallback).contains("private input"))
+            assertTrue("Missing OCR message for $tag", tag == "en" || actual != english)
+            assertFalse(actual.contains("%") || progress.contains("%") || progress.contains("Recognized"))
+            assertTrue(actual.lines().size == 7)
+            val counts = actual.filter { it.isDigit() }.map { it.digitToInt() }
+            assertTrue("Wrong page or counts for $tag", counts == listOf(6, 1, 1, 1, 1, 1, 3))
+        }
+    }
+
     @Test fun localizedReleaseMessagesResolveAndFormat() {
         val englishTitle = context("en").getString(R.string.settings_default_pdf_app)
         for (tag in listOf("de", "fr", "es", "it", "pt", "pt-BR", "nl", "ro", "pl", "tr", "ru", "hi", "id", "ar", "vi", "th", "ja", "ko", "zh-CN", "zh-TW")) {

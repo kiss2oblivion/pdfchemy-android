@@ -181,7 +181,7 @@ object PdfManipulator {
                 
                 val totalPages = getPageCountFromGateway(context, sourceUri)
                 
-                val pagesToDelete = parsePageRange(pageRange, totalPages)
+                val pagesToDelete = parsePageRange(pageRange, totalPages, intersect = false)
                 if (pagesToDelete.size >= totalPages) {
                     throw IllegalArgumentException("Cannot delete all pages. A PDF must contain at least one page.")
                 }
@@ -203,7 +203,8 @@ object PdfManipulator {
             try {
                 val totalPages = getPageCountFromGateway(context, sourceUri)
 
-                val pagesToRotate = parsePageRange(pageRange, totalPages)
+                require(degrees % 90 == 0) { "Invalid rotation" }
+                val pagesToRotate = parsePageRange(pageRange, totalPages, intersect = false)
                 val paramsJson = org.json.JSONObject().apply {
                     put("degrees", degrees)
                     put("pagesToRotate", pagesToRotate.joinToString(","))
@@ -313,33 +314,35 @@ object PdfManipulator {
         return PdfGateway.executeEngineTyped<PageCountContract>(context, "GET_PAGE_COUNT", sourceUri, null, "{}").pageCount
     }
 
-    private fun parsePageRange(rangeStr: String?, totalPages: Int): Set<Int> {
+    // Split ranges intersect the available pages. Edits require an exact selection.
+    private fun parsePageRange(rangeStr: String?, totalPages: Int): Set<Int> =
+        parsePageRange(rangeStr, totalPages, intersect = true)
+
+    private fun parsePageRange(rangeStr: String?, totalPages: Int, intersect: Boolean): Set<Int> {
+        require(totalPages in 1..com.pdfchemy.app.security.SecurityLimits.MAX_PAGE_COUNT)
         if (rangeStr.isNullOrBlank()) {
             return (1..totalPages).toSet()
         }
-        val pages = mutableSetOf<Int>()
-        val parts = rangeStr.split(",")
-        for (part in parts) {
-            val trimmed = part.trim()
-            if (trimmed.contains("-")) {
-                val bounds = trimmed.split("-")
-                if (bounds.size == 2) {
-                    val start = bounds[0].trim().toIntOrNull()
-                    val end = bounds[1].trim().toIntOrNull()
-                    if (start != null && end != null && start <= end) {
-                        val boundedStart = maxOf(1, start)
-                        val boundedEnd = minOf(totalPages, end)
-                        if (boundedStart <= boundedEnd) pages.addAll(boundedStart..boundedEnd)
-                    }
-                }
-            } else {
-                val single = trimmed.toIntOrNull()
-                if (single != null) {
-                    pages.add(single)
-                }
+        require(rangeStr.length <= com.pdfchemy.app.security.SecurityLimits.MAX_PARAMS_JSON_BYTES)
+        val pages = linkedSetOf<Int>()
+        var remaining = com.pdfchemy.app.security.SecurityLimits.MAX_PAGE_COUNT
+        for (part in rangeStr.split(',')) {
+            val bounds = part.split('-', limit = 3)
+            require(bounds.size in 1..2) { "Invalid page range" }
+            val start = requireNotNull(bounds.first().trim().toIntOrNull()) { "Invalid page number" }
+            val end = requireNotNull(bounds.last().trim().toIntOrNull()) { "Invalid page number" }
+            require(start <= end) { "Invalid page range" }
+            if (!intersect || bounds.size == 1) {
+                require(start >= 1 && end <= totalPages) { "Page selection is outside this document" }
             }
+            val first = maxOf(1, start)
+            val last = minOf(totalPages, end)
+            if (first > last) continue
+            remaining -= last - first + 1
+            require(remaining >= 0) { "Page selection is too large" }
+            pages.addAll(first..last)
         }
-        return pages.filter { it in 1..totalPages }.toSet()
+        return pages
     }
 }
 

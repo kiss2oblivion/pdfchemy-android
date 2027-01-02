@@ -463,9 +463,10 @@
 <string name="select_pdf_for_ocr">PDF 문서 선택</string>
 <string name="ocr_processing_generic">텍스트 분석 및 인식 중…</string>
 <string name="action_create_searchable_pdf">검색 가능한 PDF 생성</string>
-<string name="title_ocr_success">검색 가능 PDF 생성 완료!</string>
-<string name="desc_ocr_success">투명 텍스트 레이어가 삽입되어 검색과 텍스트 선택이 가능해졌습니다.</string>
+<string name="title_ocr_success">OCR 사본 저장됨</string>
+<string name="desc_ocr_success">텍스트 추가  %1$d\n기존 텍스트만  %2$d\n텍스트 미감지  %3$d\n선택 제외  %4$d</string>
 <string name="error_ocr_failed">OCR 인식에 실패했습니다.</string>
+<string name="error_ocr_page">%1$d페이지에서 OCR이 중단되었습니다. 사본을 저장하지 않았습니다.\n실패  %2$d\n미처리  %3$d\n텍스트 인식  %4$d\n기존 텍스트  %5$d\n텍스트 미감지  %6$d\n선택 제외  %7$d</string>
 <string name="history_searchable_ocr_pdf">OCR 검색 가능 PDF</string>
 <string name="tool_redact">마스킹</string>
 <string name="menu_reflow_reader">리플로우 리더 및 목차</string>
@@ -1077,7 +1078,7 @@
     <string name="error_storage_recovery">The output could not be saved. Free some storage or choose another folder, then try again.</string>
     <string name="error_password_recovery">This PDF requires a password. Unlock it with the correct password before continuing.</string>
     <string name="redaction_preview_patterns">Find and review selected patterns</string>
-    <string name="ocr_pages_completed">Recognized %1$d of %2$d pages</string>
+    <string name="ocr_pages_completed">총 %2$d페이지 중 %1$d페이지 처리됨</string>
     <string name="ocr_saving_pdf">Saving searchable PDF…</string>
     <string name="table_extractor_error_save">CSV 파일을 저장하지 못했습니다.</string>
     <string name="table_extractor_error_extract">문서에서 표 데이터를 추출하지 못했습니다.</string>

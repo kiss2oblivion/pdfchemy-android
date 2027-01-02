@@ -2,7 +2,7 @@ package com.pdfchemy.app.ui
 
 import android.graphics.Bitmap
 import android.net.Uri
-import android.os.ParcelFileDescriptor
+import com.pdfchemy.app.utils.DocumentStager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -66,7 +66,11 @@ fun PageOrganizerScreen(
     val coroutineScope = rememberCoroutineScope()
 
     val continuityUri by viewModel.continuityDocumentUri.collectAsState()
-    var selectedPdfUri by remember { mutableStateOf<Uri?>(initialUri ?: continuityUri) }
+    class Candidate(val source: Uri, val borrowed: Boolean)
+    var request by remember { mutableStateOf<Candidate?>(null) }
+    var ready by remember { mutableStateOf<DocumentStager.StagedLease?>(null) }
+    var borrowed by remember { mutableStateOf<Uri?>(null) }
+    val selectedPdfUri = ready?.document?.uri
     val session = remember { OrganizerSession() }
     var sessionTick by remember { mutableIntStateOf(0) }
     var isOrganizing by remember { mutableStateOf(false) }
@@ -116,61 +120,52 @@ fun PageOrganizerScreen(
 
     DisposableEffect(Unit) {
         onDispose {
+            ready?.discard(borrowed)
             session.pages.forEach { it.thumbnail?.let { bmp -> if (!bmp.isRecycled) bmp.recycle() } }
         }
     }
 
-    val latestLoad = remember { com.pdfchemy.app.logic.LatestRequest() }
-    fun loadOrganizerDocument(uri: Uri) {
-        val ticket = latestLoad.begin()
-        selectedPdfUri = uri
-        savedActions = emptyList()
+    LaunchedEffect(initialUri, continuityUri) {
+        val uri = initialUri ?: continuityUri
+        if (uri != null && ready == null && request == null) request = Candidate(uri, true)
+    }
+
+    // Capture the same candidate as the effect key. An older effect must never
+    // adopt (and then clear on cancellation) a request from a newer composition.
+    val pending = request
+    LaunchedEffect(pending) {
+        val candidate = pending ?: return@LaunchedEffect
         loadFailed = false
-        coroutineScope.launch(Dispatchers.IO) {
-            var pfd: ParcelFileDescriptor? = null
-            try {
-                // Clean up existing thumbnails
-                withContext(Dispatchers.Main) {
-                    if (!latestLoad.isCurrent(ticket)) return@withContext
-                    session.pages.forEach { it.thumbnail?.let { bmp -> if (!bmp.isRecycled) bmp.recycle() } }
-                    session.initialize(0)
-                    sessionTick++
-                }
-
-                pfd = context.contentResolver.openFileDescriptor(uri, "r") ?: error("File unavailable")
-                val count = com.pdfchemy.app.sandbox.NativeRendererCoordinator.getPageCount(context, pfd) ?: error("Page count unavailable")
-                check(count > 0)
-
-                withContext(Dispatchers.Main) {
-                    if (!latestLoad.isCurrent(ticket)) return@withContext
-                    // UX-12: Initialize ALL pages with LOADING state immediately so source page identity is decoupled from preview
-                    session.initialize(count)
-                    savedActions = session.toPageActions()
-                    sessionTick++
-                }
-
-            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled
-            } catch (e: Exception) {
-                withContext(Dispatchers.Main) { if (latestLoad.isCurrent(ticket)) loadFailed = true }
-                com.pdfchemy.app.utils.AppLogger.e("Failed to load thumbnails for organizer: ${e.message}", e)
-            } finally {
-                try { pfd?.close() } catch (_: Throwable) {}
-            }
+        var lease: DocumentStager.StagedLease? = null
+        val owner = candidate.source.takeIf { candidate.borrowed }
+        try {
+            val accepted = DocumentStager.stageDocumentCancellationSafe(context, candidate.source)
+            lease = accepted
+            val count = com.pdfchemy.app.logic.PdfEditor.getPageCount(context, accepted.document.uri)
+            require(count > 0)
+            coroutineContext.ensureActive()
+            if (request !== candidate) return@LaunchedEffect
+            val previous = ready
+            val priorOwner = borrowed
+            session.pages.forEach { it.thumbnail?.let { bmp -> if (!bmp.isRecycled) bmp.recycle() } }
+            session.initialize(count)
+            savedActions = session.toPageActions()
+            ready = accepted
+            borrowed = owner
+            lease = null
+            sessionTick++
+            if (previous?.document?.uri == accepted.document.uri) previous.close() else previous?.discard(priorOwner)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            if (request === candidate) loadFailed = true
+        } finally {
+            lease?.discard(owner)
+            if (request === candidate) request = null
         }
     }
 
-    LaunchedEffect(initialUri) {
-        if (initialUri != null) loadOrganizerDocument(initialUri)
-    }
-
-    LaunchedEffect(continuityUri) {
-        if (initialUri == null && continuityUri != null && selectedPdfUri == continuityUri && session.pages.isEmpty()) {
-            loadOrganizerDocument(continuityUri!!)
-        }
-    }
-
-    val pdfPickerLauncher = rememberVanguardPdfPicker { uri -> loadOrganizerDocument(uri) }
-
+    val pdfPickerLauncher = rememberVanguardPdfPicker { uri -> request = Candidate(uri, false) }
     val draftExit = remember { DocumentDraftExit() }
     fun proceed(action: DraftExit) {
         when (action) {
@@ -179,7 +174,10 @@ fun PageOrganizerScreen(
         }
     }
     fun requestExit(action: DraftExit) {
-        if (!isOrganizing) draftExit.request(action, savedActions != session.toPageActions(), ::proceed)
+        if (!isOrganizing) {
+            request = null
+            draftExit.request(action, savedActions != session.toPageActions(), ::proceed)
+        }
     }
     androidx.activity.compose.BackHandler { requestExit(DraftExit.BACK) }
 
@@ -255,7 +253,7 @@ fun PageOrganizerScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            if (selectedPdfUri == null) {
+            if (selectedPdfUri == null && pending == null) {
                 // Empty State
                 Card(
                     modifier = Modifier
@@ -300,7 +298,7 @@ fun PageOrganizerScreen(
                         }
                     }
                 }
-            } else if (pageItems.isEmpty()) {
+            } else if (selectedPdfUri == null || pageItems.isEmpty()) {
                 // Loading Initial Previews
                 Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     Card(
@@ -322,7 +320,7 @@ fun PageOrganizerScreen(
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = selectedPdfUri?.lastPathSegment ?: "",
+                                text = pending?.source?.let(DocumentStager::displayName) ?: "PDF",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
@@ -463,9 +461,7 @@ fun PageOrganizerScreen(
                                         Text(stringResource(R.string.label_blank_page), fontSize = 11.sp, color = Color.Gray)
                                     }
                                 } else {
-                                    selectedPdfUri?.let { uri ->
-                                        PdfPagePreview(uri, item.originalIndex!!, Modifier.fillMaxSize(), item.rotation)
-                                    }
+                                    PdfPagePreview(selectedPdfUri, item.originalIndex!!, Modifier.fillMaxSize(), item.rotation)
                                 }
 
                                 // Page Badge
@@ -599,7 +595,7 @@ fun PageOrganizerScreen(
                         .defaultMinSize(minHeight = 52.dp),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                     shape = RoundedCornerShape(14.dp),
-                    enabled = pageItems.isNotEmpty() && !isOrganizing
+                    enabled = request == null && pageItems.isNotEmpty() && !isOrganizing
                 ) {
                     if (isOrganizing) {
                         CircularProgressIndicator(color = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(24.dp))

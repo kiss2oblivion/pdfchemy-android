@@ -23,6 +23,12 @@ object PdfPageOrganizer {
         actions: List<PageAction>
     ): Boolean = withContext(Dispatchers.IO) {
         try {
+            require(actions.size in 1..com.pdfchemy.app.security.SecurityLimits.MAX_PAGE_COUNT)
+            require(actions.all { action ->
+                action.rotationDegrees % 90 == 0 &&
+                    if (action.isBlank) action.originalPageIndex == null
+                    else action.originalPageIndex != null && action.originalPageIndex >= 0
+            }) { "Invalid page action" }
             val arr = JSONArray()
             for (action in actions) {
                 val obj = JSONObject()
@@ -40,6 +46,8 @@ object PdfPageOrganizer {
 
             PdfGateway.executeEngine(context, "PAGE_ORGANIZE", sourceUri, destUri, params)
             true
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             AppLogger.e("Failed to reorganize PDF pages: ", e)
             false

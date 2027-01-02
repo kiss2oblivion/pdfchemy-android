@@ -9,6 +9,9 @@ import androidx.core.graphics.createBitmap
 import com.tom_roush.pdfbox.multipdf.PDFMergerUtility
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import org.json.JSONArray
+import com.pdfchemy.app.security.SecurityLimits
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import org.json.JSONObject
 import com.pdfchemy.app.jail.capabilityInput as FileInputStream
 import com.pdfchemy.app.jail.boundedFileOutput as FileOutputStream
@@ -43,71 +46,13 @@ object PdfManipulatorWorker {
         }
     }
 
-    fun splitPdf(context: Context, sourceFd: ParcelFileDescriptor?, targetFds: Array<out ParcelFileDescriptor>, paramsJson: String): String {
-        if (sourceFd == null) {
-            return JSONObject().put("success", false).put("error", "No source file descriptor provided").toString()
-        }
-
-        var document: PDDocument? = null
-        try {
-            val params = JSONObject(paramsJson)
-            val pagesToKeepStr = params.optString("pagesToKeep", "")
-            val multiGroupsStr = params.optString("multiGroups", "")
-
-            FileInputStream(sourceFd.fileDescriptor).use { inputStream ->
-                document = PDDocument.load(inputStream, com.pdfchemy.app.jail.JailMemory.settings())
-
-                if (multiGroupsStr.isNotBlank()) {
-                    // It's a multi-group split (like bookmarks or blank pages)
-                    val groupsArray = JSONArray(multiGroupsStr)
-                    if (groupsArray.length() != targetFds.size) {
-                        return JSONObject().put("success", false).put("error", "Target FDs count does not match group count").toString()
-                    }
-                    for (i in 0 until groupsArray.length()) {
-                        val group = groupsArray.getJSONArray(i)
-                        PDDocument(com.pdfchemy.app.jail.JailMemory.settings()).use { subDoc ->
-                            for (j in 0 until group.length()) {
-                                val pageNumber = group.getInt(j)
-                                if (pageNumber < 0 || pageNumber >= document!!.numberOfPages) {
-                                    return JSONObject().put("success", false).put("error", "Invalid page index").toString()
-                                }
-                                subDoc.importPage(document!!.getPage(pageNumber))
-                            }
-                            FileOutputStream(targetFds[i].fileDescriptor).use { outStream ->
-                                subDoc.save(outStream)
-                            }
-                        }
-                    }
-                } else if (pagesToKeepStr.isNotBlank()) {
-                    // Original single-page per target behavior
-                    val pagesToKeepList = pagesToKeepStr.split(",").mapNotNull { it.toIntOrNull() }
-                    if (pagesToKeepList.size != targetFds.size) {
-                        return JSONObject().put("success", false).put("error", "Target FDs count does not match page count").toString()
-                    }
-                    for (i in targetFds.indices) {
-                        val pageNumber = pagesToKeepList[i]
-                        if (pageNumber < 1 || pageNumber > document!!.numberOfPages) {
-                            return JSONObject().put("success", false).put("error", "Invalid page index").toString()
-                        }
-                        PDDocument(com.pdfchemy.app.jail.JailMemory.settings()).use { singleDoc ->
-                            val page = document!!.getPage(pageNumber - 1)
-                            singleDoc.importPage(page)
-                            FileOutputStream(targetFds[i].fileDescriptor).use { outStream ->
-                                singleDoc.save(outStream)
-                            }
-                        }
-                    }
-                }
-            }
-            return JSONObject().put("success", true).toString()
-        } catch (e: Exception) {
-            return JSONObject().put("success", false).put("error", e.message).toString()
-        } finally {
-            try { document?.close() } catch (e: Exception) {}
-        }
+    suspend fun splitPdf(
+        context: Context, sourceFd: ParcelFileDescriptor?, targetFds: Array<out ParcelFileDescriptor>, paramsJson: String
+    ): String = PageRewrite.write(requireNotNull(sourceFd), targetFds.toList()) { count ->
+        PageRequests.split(count, JSONObject(paramsJson), targetFds.size)
     }
 
-    fun planSplitByBlankPages(context: Context, sourceFd: ParcelFileDescriptor?, paramsJson: String): String {
+    suspend fun planSplitByBlankPages(context: Context, sourceFd: ParcelFileDescriptor?, paramsJson: String): String {
         if (sourceFd == null) return JSONObject().put("success", false).put("error", "No source fd").toString()
 
         var renderer: PdfRenderer? = null
@@ -115,8 +60,9 @@ object PdfManipulatorWorker {
             val params = JSONObject(paramsJson)
             val whiteThreshold = params.optDouble("whiteThreshold", 0.999).toFloat()
 
-            renderer = PdfRenderer(sourceFd)
+            renderer = PdfOcrEngineWorker.openRenderer(sourceFd)
             val totalPages = renderer.pageCount
+            require(totalPages in 1..SecurityLimits.MAX_PAGE_COUNT)
 
             val splitGroups = mutableListOf<MutableList<Int>>()
             var currentGroup = mutableListOf<Int>()
@@ -127,6 +73,7 @@ object PdfManipulatorWorker {
 
             try {
                 for (i in 0 until totalPages) {
+                    currentCoroutineContext().ensureActive()
                     var page: PdfRenderer.Page? = null
                     val isBlank = try {
                         page = renderer.openPage(i)
@@ -192,6 +139,8 @@ object PdfManipulatorWorker {
                 groupsArray.put(arr)
             }
             return JSONObject().put("success", true).put("groups", groupsArray).toString()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             return JSONObject().put("success", false).put("error", e.message).toString()
         } finally {
@@ -199,140 +148,38 @@ object PdfManipulatorWorker {
         }
     }
 
-    fun planSplitByBookmarks(context: Context, sourceFd: ParcelFileDescriptor?): String {
-        if (sourceFd == null) return JSONObject().put("success", false).put("error", "No source fd").toString()
-
-        var document: PDDocument? = null
-        try {
-            FileInputStream(sourceFd.fileDescriptor).use { inputStream ->
-                document = PDDocument.load(inputStream, com.pdfchemy.app.jail.JailMemory.settings())
-                val outline = document!!.documentCatalog.documentOutline
-                if (outline == null || outline.firstChild == null) {
-                    return JSONObject().put("success", false).put("error", "No bookmarks found").toString()
+    suspend fun planSplitByBookmarks(context: Context, sourceFd: ParcelFileDescriptor?): String {
+        val job = currentCoroutineContext()
+        val check = { job.ensureActive() }
+        return FileInputStream(requireNotNull(sourceFd).fileDescriptor).use { input ->
+            PDDocument.load(input, com.pdfchemy.app.jail.JailMemory.settings()).use { pdf ->
+                require(pdf.numberOfPages in 1..SecurityLimits.MAX_PAGE_COUNT)
+                PageGraph(pdf, check).preflight()
+                val pages = pdf.pages.toList()
+                val starts = PageReferences(pdf, pages, pages.indices.toSet(), check).chapterStarts()
+                val groups = JSONArray()
+                for ((i, start) in starts.withIndex()) {
+                    check()
+                    val end = starts.getOrNull(i + 1) ?: pages.size
+                    val group = JSONArray()
+                    for (page in start until end) group.put(page)
+                    groups.put(group)
                 }
-
-                val pageIndexMap = HashMap<com.tom_roush.pdfbox.cos.COSBase, Int>(document!!.numberOfPages)
-                for (i in 0 until document!!.numberOfPages) {
-                    pageIndexMap[document!!.getPage(i).cosObject] = i
-                }
-
-                val splitIndexes = mutableListOf<Int>()
-                var currentItem = outline.firstChild
-                while (currentItem != null) {
-                    try {
-                        val dest = currentItem.destination ?: (currentItem.action as? com.tom_roush.pdfbox.pdmodel.interactive.action.PDActionGoTo)?.destination
-                        if (dest is com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.destination.PDPageDestination) {
-                            var pageObj: com.tom_roush.pdfbox.cos.COSBase? = dest.page?.cosObject
-                            if (pageObj == null) {
-                                val pNum = dest.pageNumber
-                                if (pNum >= 0 && pNum < document!!.numberOfPages) {
-                                    pageObj = document!!.getPage(pNum).cosObject
-                                }
-                            }
-                            if (pageObj != null) {
-                                val pageIdx = pageIndexMap[pageObj]
-                                if (pageIdx != null && pageIdx !in splitIndexes) {
-                                    splitIndexes.add(pageIdx)
-                                }
-                            }
-                        }
-                    } catch (e: Exception) {}
-                    currentItem = currentItem.nextSibling
-                }
-
-                splitIndexes.sort()
-                if (splitIndexes.isEmpty()) {
-                    return JSONObject().put("success", false).put("error", "Could not resolve bookmark destinations").toString()
-                }
-                if (splitIndexes[0] != 0) {
-                    splitIndexes.add(0, 0)
-                }
-                splitIndexes.add(document!!.numberOfPages)
-
-                val groupsArray = JSONArray()
-                var groupCount = 0
-                for (i in 0 until splitIndexes.size - 1) {
-                    val start = splitIndexes[i]
-                    val end = splitIndexes[i + 1]
-                    val arr = JSONArray()
-                    for (pIdx in start until end) {
-                        arr.put(pIdx)
-                    }
-                    if (arr.length() > 0) {
-                        groupsArray.put(arr)
-                        groupCount++
-                        if (groupCount > com.pdfchemy.app.jail.engines.JailQuotas.MAX_OUTPUT_FILES) {
-                            return JSONObject().put("success", false).put("error", "Too many bookmark groups").toString()
-                        }
-                    }
-                }
-                return JSONObject().put("success", true).put("groups", groupsArray).toString()
+                JSONObject().put("success", true).put("groups", groups).toString()
             }
-        } catch (e: Exception) {
-            return JSONObject().put("success", false).put("error", e.message).toString()
-        } finally {
-            try { document?.close() } catch (e: Exception) {}
         }
     }
 
-    fun deletePages(context: Context, sourceFd: ParcelFileDescriptor?, targetFd: ParcelFileDescriptor?, paramsJson: String): String {
-        if (sourceFd == null || targetFd == null) return JSONObject().put("success", false).put("error", "Missing FDs").toString()
-        var document: PDDocument? = null
-        try {
-            val params = JSONObject(paramsJson)
-            val pagesToDelete = params.optString("pagesToDelete", "").split(",").mapNotNull { it.toIntOrNull() }
-
-            FileInputStream(sourceFd.fileDescriptor).use { inputStream ->
-                document = PDDocument.load(inputStream, com.pdfchemy.app.jail.JailMemory.settings())
-                val totalPages = document!!.numberOfPages
-
-                val pagesToKeep = (1..totalPages).filter { it !in pagesToDelete }
-
-                PDDocument(com.pdfchemy.app.jail.JailMemory.settings()).use { newDoc ->
-                    for (p in pagesToKeep) {
-                        newDoc.importPage(document!!.getPage(p - 1))
-                    }
-                    FileOutputStream(targetFd.fileDescriptor).use { out ->
-                        newDoc.save(out)
-                    }
-                }
-            }
-            return JSONObject().put("success", true).toString()
-        } catch (e: Exception) {
-            return JSONObject().put("success", false).put("error", e.message).toString()
-        } finally {
-            try { document?.close() } catch (e: Exception) {}
-        }
+    suspend fun deletePages(
+        context: Context, sourceFd: ParcelFileDescriptor?, targetFd: ParcelFileDescriptor?, paramsJson: String
+    ): String = PageRewrite.write(requireNotNull(sourceFd), listOf(requireNotNull(targetFd))) { count ->
+        listOf(PageRequests.delete(count, JSONObject(paramsJson)))
     }
 
-    fun rotatePdf(context: Context, sourceFd: ParcelFileDescriptor?, targetFd: ParcelFileDescriptor?, paramsJson: String): String {
-        if (sourceFd == null || targetFd == null) return JSONObject().put("success", false).put("error", "Missing FDs").toString()
-        var document: PDDocument? = null
-        try {
-            val params = JSONObject(paramsJson)
-            val degrees = params.optInt("degrees", 0)
-            val pagesToRotate = params.optString("pagesToRotate", "").split(",").mapNotNull { it.toIntOrNull() }
-
-            FileInputStream(sourceFd.fileDescriptor).use { inputStream ->
-                document = PDDocument.load(inputStream, com.pdfchemy.app.jail.JailMemory.settings())
-
-                for (i in 0 until document!!.numberOfPages) {
-                    if (pagesToRotate.isEmpty() || (i + 1) in pagesToRotate) {
-                        val page = document!!.getPage(i)
-                        val rotation = page.rotation
-                        page.rotation = rotation + degrees
-                    }
-                }
-                FileOutputStream(targetFd.fileDescriptor).use { out ->
-                    document!!.save(out)
-                }
-            }
-            return JSONObject().put("success", true).toString()
-        } catch (e: Exception) {
-            return JSONObject().put("success", false).put("error", e.message).toString()
-        } finally {
-            try { document?.close() } catch (e: Exception) {}
-        }
+    suspend fun rotatePdf(
+        context: Context, sourceFd: ParcelFileDescriptor?, targetFd: ParcelFileDescriptor?, paramsJson: String
+    ): String = PageRewrite.write(requireNotNull(sourceFd), listOf(requireNotNull(targetFd))) { count ->
+        listOf(PageRequests.rotate(count, JSONObject(paramsJson)))
     }
 
     fun protectPdf(context: Context, sourceFd: ParcelFileDescriptor?, targetFd: ParcelFileDescriptor?, paramsJson: String): String {

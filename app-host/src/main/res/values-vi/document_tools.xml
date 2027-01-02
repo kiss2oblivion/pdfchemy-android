@@ -38,8 +38,11 @@
     <string name="visual_diff_preview_unavailable">Không có bản xem trước.</string>
     <string name="compare_inconclusive_count">Số trang không thể so sánh hình ảnh: %1$d</string>
     <string name="banner_office_exporter_desc">Chuyển PDF sang Word, Excel hoặc PowerPoint trên thiết bị.</string>
-    <string name="info_word_export">Trích xuất tiêu đề, đoạn văn, chữ đậm, ảnh và kích thước trang sang Word (.docx). Bố cục và kiểu phức tạp có thể thay đổi.</string>
-    <string name="info_excel_export">Tạo một trang tính Excel (.xlsx) cho mỗi trang PDF với vị trí ô và số nhận dạng được. Không giữ ô đã gộp và định dạng phức tạp.</string>
+    <string name="info_word_export">Xuất văn bản có thể chỉnh sửa, bảng đơn giản và hình ảnh sang Word. Bố cục có thể thay đổi. OCR thay ảnh quét toàn trang bằng văn bản nhận dạng được. Tắt OCR để giữ ảnh quét.</string>
+    <string name="info_word_page_images">Chèn từng trang PDF vào Word dưới dạng ảnh. Không thể chỉnh sửa riêng văn bản và hình dạng. Các chi tiết nhỏ trên trang lớn có thể bị mờ.</string>
+    <string name="pptx_include_images">Bao gồm ảnh</string>
+    <string name="info_pptx_hybrid">Giữ văn bản có thể chỉnh sửa và hình ảnh riêng biệt khi có thể. Bản quét, trang đã xoay, đồ họa vectơ và văn bản chồng lên nhau có thể cần một ảnh cho cả trang.</string>
+    <string name="info_excel_export">Mỗi trang một trang tính. Đường viền rõ có thể giữ nguyên ô đã gộp. Hãy kiểm tra cột, giá trị và định dạng.</string>
     <string name="info_pptx_export">Mỗi trang thành một ảnh trên trang chiếu PowerPoint (.pptx). Không thể sửa chữ và đối tượng.</string>
     <string name="pptx_page_images">Ảnh trang</string>
     <string name="pptx_editable_text">Văn bản có thể sửa</string>
@@ -80,6 +83,8 @@
     <string name="linearize_header_inconsistent">Không nhất quán</string>
     <string name="linearize_header_missing">Không có</string>
     <string name="ocr_info_body">Thêm lớp chữ ẩn vào các trang đã chọn không có chữ đọc được. Giữ nội dung gốc và dùng mô hình ngoại tuyến tích hợp.</string>
+    <string name="ocr_include_mixed">Bao gồm trang hỗn hợp</string>
+    <string name="ocr_mixed_body">Nhận dạng ngoại tuyến chữ hiển thị ngoài vùng đã có văn bản. Giữ nguyên OCR cũ. Có thể bỏ sót chữ nhỏ hoặc chồng lấp.</string>
     <string name="ocr_page_range_label">Trang cần OCR</string>
     <string name="ocr_page_range_hint">Để trống cho tất cả hoặc nhập khoảng như 1-3, 5</string>
     <string name="ocr_quality_label">Chất lượng kết xuất OCR</string>
@@ -87,4 +92,6 @@
     <string name="saved_scans_title">Bản quét đã lưu</string>
     <string name="saved_scans_description">Mở PDF do máy quét lưu</string>
     <string name="saved_scans_empty">Chưa có bản quét nào trên thiết bị này.</string>
+    <string name="scan_rename">Đổi tên</string>
+    <string name="scan_confirm_delete">Xóa bản quét riêng tư này?</string>
 </resources>

@@ -38,8 +38,11 @@
     <string name="visual_diff_preview_unavailable">Geen voorbeeld beschikbaar.</string>
     <string name="compare_inconclusive_count">Pagina’s zonder visuele vergelijking: %1$d</string>
     <string name="banner_office_exporter_desc">Zet pdf’s op dit apparaat om naar Word, Excel of PowerPoint.</string>
-    <string name="info_word_export">Neemt koppen, alinea’s, vetgedrukte tekst, afbeeldingen en paginaformaten over in Word (.docx). Complexe indeling en stijlen kunnen afwijken.</string>
-    <string name="info_excel_export">Maakt per pagina een Excel-werkblad (.xlsx) met celposities en herkende getallen. Samengevoegde cellen en complexe stijlen gaan verloren.</string>
+    <string name="info_word_export">Exporteert bewerkbare tekst, eenvoudige tabellen en afbeeldingen naar Word. De indeling kan afwijken. OCR vervangt herkende paginascans door tekst. Schakel OCR uit om de scans als afbeelding te behouden.</string>
+    <string name="info_word_page_images">Voegt elke PDF-pagina als afbeelding in Word in. Tekst en vormen zijn niet afzonderlijk te bewerken. Kleine details kunnen op grote pagina’s minder scherp worden.</string>
+    <string name="pptx_include_images">Afbeeldingen opnemen</string>
+    <string name="info_pptx_hybrid">Behoudt waar mogelijk bewerkbare tekst en losse afbeeldingen. Bij scans, gedraaide pagina’s, vectorafbeeldingen of overlappende tekst kan de hele pagina één afbeelding worden.</string>
+    <string name="info_excel_export">Eén werkblad per pagina. Duidelijke tabelranden kunnen samengevoegde cellen behouden. Controleer kolommen, waarden en opmaak.</string>
     <string name="info_pptx_export">Elke pagina wordt een afbeelding op een PowerPoint-dia (.pptx). Tekst en objecten zijn niet bewerkbaar.</string>
     <string name="pptx_page_images">Pagina-afbeeldingen</string>
     <string name="pptx_editable_text">Bewerkbare tekst</string>
@@ -80,6 +83,8 @@
     <string name="linearize_header_inconsistent">Inconsistent</string>
     <string name="linearize_header_missing">Ontbreekt</string>
     <string name="ocr_info_body">Voegt onzichtbare tekst toe aan gekozen pagina’s zonder leesbare tekst. Behoudt de oorspronkelijke inhoud en gebruikt een ingebouwd offlinemodel.</string>
+    <string name="ocr_include_mixed">Gemengde pagina’s meenemen</string>
+    <string name="ocr_mixed_body">Herkent zichtbare tekst offline buiten bestaande tekstgebieden. Eerdere OCR blijft staan. Kleine of overlappende woorden kunnen ontbreken.</string>
     <string name="ocr_page_range_label">Pagina’s voor OCR</string>
     <string name="ocr_page_range_hint">Leeg voor alle of voer bereiken in zoals 1-3, 5</string>
     <string name="ocr_quality_label">Renderkwaliteit voor OCR</string>
@@ -87,4 +92,6 @@
     <string name="saved_scans_title">Opgeslagen scans</string>
     <string name="saved_scans_description">Door de scanner opgeslagen pdf’s openen</string>
     <string name="saved_scans_empty">Nog geen scans op dit apparaat.</string>
+    <string name="scan_rename">Naam wijzigen</string>
+    <string name="scan_confirm_delete">Deze privéscan verwijderen?</string>
 </resources>

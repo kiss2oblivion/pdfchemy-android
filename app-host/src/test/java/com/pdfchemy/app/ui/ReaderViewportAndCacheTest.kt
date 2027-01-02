@@ -2,7 +2,10 @@ package com.pdfchemy.app.ui
 
 import android.graphics.Bitmap
 import com.pdfchemy.app.logic.BoundedPageBitmapCache
+import com.pdfchemy.app.logic.ReaderImageBounds
+import com.pdfchemy.app.logic.ReaderPagePlacement
 import com.pdfchemy.app.logic.ReaderPageKey
+import com.pdfchemy.app.security.ReaderRegion
 import com.pdfchemy.app.logic.ReaderRenderGate
 import com.pdfchemy.app.logic.ReaderZoomCalculator
 import org.junit.Assert.assertEquals
@@ -19,6 +22,73 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class ReaderViewportAndCacheTest {
+    @Test
+    fun rotationTracksPinchPointAcrossLetterboxingAndScroll() {
+        val portrait = ReaderPagePlacement(2, 720, 1280, ReaderImageBounds(0f, -24f, 720f, 720f))
+        val landscape = ReaderPagePlacement(2, 1280, 720, ReaderImageBounds(345f, 0f, 590f, 590f))
+        val rotated = requireNotNull(landscape.resizeFrom(portrait, 5f, 288f, 832f))
+        assertEquals(236f, rotated.offsetX, .01f)
+        assertEquals(-54.6667f, rotated.offsetY, .01f)
+        val interim = portrait.copy(image = ReaderImageBounds(65f, -24f, 590f, 590f))
+        val first = requireNotNull(interim.resizeFrom(portrait, 5f, 288f, 832f))
+        val result = requireNotNull(landscape.resizeFrom(interim, 5f, first.offsetX, first.offsetY))
+        assertEquals(rotated.offsetX, result.offsetX, .01f)
+        assertEquals(rotated.offsetY, result.offsetY, .01f)
+        val scroll = interim.copy(image = interim.image.copy(y = -50f))
+        assertNull(scroll.resizeFrom(interim, 5f, first.offsetX, first.offsetY))
+        val restored = requireNotNull(portrait.resizeFrom(landscape, 5f, rotated.offsetX, rotated.offsetY))
+        assertEquals(288f, restored.offsetX, .01f)
+        assertEquals(832f, restored.offsetY, .01f)
+        assertNull(landscape.copy(page = 3).resizeFrom(portrait, 5f, 288f, 832f))
+        assertNull(landscape.copy(height = 0).resizeFrom(portrait, 5f, 288f, 832f))
+        assertNull(landscape.resizeFrom(portrait, 1f, 0f, 0f))
+        assertNull(portrait.resizeFrom(portrait, 5f, 288f, 832f))
+    }
+
+    @Test
+    fun resizeClampsOffscreenAnchorAndScalesGutterPosition() {
+        val old = ReaderPagePlacement(1, 600, 800, ReaderImageBounds(100f, 0f, 400f, 800f))
+        val new = ReaderPagePlacement(1, 800, 600, ReaderImageBounds(0f, -500f, 800f, 1600f))
+        val result = requireNotNull(new.resizeFrom(old, 2f, 270f, 300f))
+        assertEquals(360f, result.offsetX, .01f)
+        assertEquals(300f, result.offsetY, .01f)
+    }
+
+    @Test
+    fun pinchMaintainsPagePointUnderMovingCentroid() {
+        val zoom = ReaderZoomCalculator.applyGesture(2f, 50f, -70f, 2.5f, 12f, -10f,
+            1000f, 1600f, focalX = 250f, focalY = 500f)
+        // Page coordinates at the old centroid, relative to the viewport centre.
+        assertEquals(262f, 500f + zoom.offsetX + (250f - 500f - 50f) / 2f * zoom.scale, .01f)
+        assertEquals(490f, 800f + zoom.offsetY + (500f - 800f + 70f) / 2f * zoom.scale, .01f)
+        assertEquals(0f, zoom.verticalScrollDelta, 0f)
+    }
+
+    @Test
+    fun tilesClipLetterboxingAndRespectTheViewportBudget() {
+        val portrait = ReaderImageBounds(100f, 0f, 600f, 1200f)
+        assertTrue(portrait.tiles(0f, 0f, 95f, 200f, 5f, 1_000_000L).isEmpty())
+        assertTrue(portrait.tiles(0f, 0f, 800f, 1200f, 1f, 1_000_000L).isEmpty())
+        val tiles = portrait.tiles(50f, 150f, 400f, 450f, 5f, 3_000_000L)
+        assertEquals(4, tiles.size)
+        assertEquals(1500 * 1500, tiles.sumOf { it.width * it.height })
+        assertTrue(tiles.all { it.fullWidth == 3000 && it.fullHeight == 6000 &&
+            it.x in 0..1500 - it.width && it.y in 750..2250 - it.height && ReaderRegion.parse(it.wire()) == it })
+        val low = portrait.tiles(50f, 150f, 400f, 450f, 5f, 400_000L)
+        assertTrue(low.isNotEmpty())
+        assertTrue(low.sumOf { it.width * it.height } <= 400_000)
+        val key = ReaderPageKey("staged", 0, 800, true, tiles.first())
+        assertFalse(key == key.copy(inverted = true))
+        assertFalse(key == key.copy(region = tiles.last()))
+        assertFalse(key == key.copy(uriString = "replacement"))
+        org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+            ReaderRegion.parse(intArrayOf(800, 1200, Int.MAX_VALUE, 0, 4, 4))
+        }
+        org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+            ReaderRegion.parse(intArrayOf(800, 1200, 0, 0, 800, 1200))
+        }
+    }
+
 
     @Test
     fun boundedCacheReusesBitmapsOnScrollBackWithoutRecycling() {
@@ -78,6 +148,43 @@ class ReaderViewportAndCacheTest {
         assertFalse(bmp2.isRecycled)
         cache.release(bmp2)
         assertTrue(bmp2.isRecycled)
+    }
+
+    @Test
+    fun horizontalZoomScrollUsesOnlyMovementBeyondTheEdgeInListPixels() {
+        fun pan(x: Float, dx: Float) = ReaderZoomCalculator.applyGesture(
+            currentScale = 2.5f, currentOffsetX = x, currentOffsetY = 0f,
+            zoomChange = 1f, panX = dx, panY = 0f, viewportWidth = 1000f, viewportHeight = 1600f
+        )
+        assertEquals(0f, pan(0f, -300f).horizontalScrollDelta, 0f)
+        val forward = pan(-700f, -150f)
+        assertEquals(-750f, forward.offsetX, 0f)
+        assertEquals(40f, forward.horizontalScrollDelta, .001f)
+        assertEquals(0f, forward.verticalScrollDelta, 0f)
+        assertEquals(-40f, pan(750f, 100f).horizontalScrollDelta, .001f)
+        assertEquals(0f, pan(750f, -100f).horizontalScrollDelta, 0f)
+    }
+
+    @Test
+    fun activeRetiredAndReservedFramesRemainChargedUntilRelease() {
+        val bitmap = Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888)
+        val bytes = bitmap.allocationByteCount.toLong()
+        val cache = BoundedPageBitmapCache(2, bytes * 3)
+        val key = ReaderPageKey("document", 0, 100)
+        cache.reserveFrame(bytes).use { it.publish(key, bitmap) }
+        cache.clear()
+        assertEquals(bytes, cache.totalBytes())
+        cache.reserveFrame(bytes).use {
+            assertEquals(2 * bytes, cache.totalBytes())
+            cache.reserveFrame(bytes).use {
+                assertEquals(3 * bytes, cache.totalBytes())
+                org.junit.Assert.assertThrows(IllegalStateException::class.java) { cache.reserveFrame(4) }
+            }
+        }
+        assertEquals(bytes, cache.totalBytes())
+        cache.release(bitmap)
+        assertTrue(bitmap.isRecycled)
+        assertEquals(0L, cache.totalBytes())
     }
 
     @Test

@@ -463,9 +463,10 @@
 <string name="select_pdf_for_ocr">PDFファイルを選択</string>
 <string name="ocr_processing_generic">文字を解析・認識中…</string>
 <string name="action_create_searchable_pdf">検索可能PDFを生成</string>
-<string name="title_ocr_success">検索可能PDFを作成しました！</string>
-<string name="desc_ocr_success">透明なテキストレイヤーが追加され、文字選択や検索が可能になりました。</string>
+<string name="title_ocr_success">OCR処理後のコピーを保存しました</string>
+<string name="desc_ocr_success">テキストを追加  %1$d\n既存のテキストのみ  %2$d\nテキスト未検出  %3$d\n選択範囲外  %4$d</string>
 <string name="error_ocr_failed">OCR文字認識に失敗しました。</string>
+<string name="error_ocr_page">%1$d ページ目で OCR が停止しました。コピーは保存されませんでした。\n失敗  %2$d\n未処理  %3$d\n文字を認識  %4$d\n既存のテキスト  %5$d\n文字を検出できず  %6$d\n選択範囲外  %7$d</string>
 <string name="history_searchable_ocr_pdf">OCR検索可能PDF</string>
 <string name="tool_redact">墨消し</string>
 <string name="menu_reflow_reader">リフローリーダー＆目次</string>
@@ -1077,7 +1078,7 @@
     <string name="error_storage_recovery">The output could not be saved. Free some storage or choose another folder, then try again.</string>
     <string name="error_password_recovery">This PDF requires a password. Unlock it with the correct password before continuing.</string>
     <string name="redaction_preview_patterns">Find and review selected patterns</string>
-    <string name="ocr_pages_completed">Recognized %1$d of %2$d pages</string>
+    <string name="ocr_pages_completed">%2$d ページ中 %1$d ページを処理済み</string>
     <string name="ocr_saving_pdf">Saving searchable PDF…</string>
     <string name="table_extractor_error_save">CSVファイルの保存に失敗しました。</string>
     <string name="table_extractor_error_extract">ドキュメントから表データを抽出できませんでした。</string>

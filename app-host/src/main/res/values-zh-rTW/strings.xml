@@ -463,9 +463,10 @@
 <string name="select_pdf_for_ocr">選擇 PDF 文件</string>
 <string name="ocr_processing_generic">正在分析並識別文字…</string>
 <string name="action_create_searchable_pdf">產生可搜尋 PDF</string>
-<string name="title_ocr_success">可搜尋 PDF 產生成功！</string>
-<string name="desc_ocr_success">已注入透明文字層，您現在可以隨時搜尋和複製文字。</string>
+<string name="title_ocr_success">已儲存 OCR 副本</string>
+<string name="desc_ocr_success">已加入文字  %1$d\n僅有原文字  %2$d\n未偵測到文字  %3$d\n未選取  %4$d</string>
 <string name="error_ocr_failed">OCR 文字辨識失敗。</string>
+<string name="error_ocr_page">OCR 在第 %1$d 頁停止。未儲存副本。\n失敗  %2$d\n未處理  %3$d\n已辨識文字  %4$d\n已有文字  %5$d\n未偵測到文字  %6$d\n未選取  %7$d</string>
 <string name="history_searchable_ocr_pdf">OCR 可搜尋 PDF</string>
 <string name="tool_redact">塗黑</string>
 <string name="menu_reflow_reader">舒適閱讀模式與目錄</string>
@@ -1075,7 +1076,7 @@
     <string name="error_storage_recovery">The output could not be saved. Free some storage or choose another folder, then try again.</string>
     <string name="error_password_recovery">This PDF requires a password. Unlock it with the correct password before continuing.</string>
     <string name="redaction_preview_patterns">Find and review selected patterns</string>
-    <string name="ocr_pages_completed">Recognized %1$d of %2$d pages</string>
+    <string name="ocr_pages_completed">已處理 %1$d 頁，共 %2$d 頁</string>
     <string name="ocr_saving_pdf">Saving searchable PDF…</string>
     <string name="table_extractor_error_save">儲存 CSV 檔案失敗。</string>
     <string name="table_extractor_error_extract">從文件中擷取表格資料失敗。</string>

@@ -38,8 +38,11 @@
     <string name="visual_diff_preview_unavailable">Vorschau nicht verfügbar.</string>
     <string name="compare_inconclusive_count">Seiten ohne Bildvergleich: %1$d</string>
     <string name="banner_office_exporter_desc">PDFs auf dem Gerät in Word, Excel oder PowerPoint umwandeln.</string>
-    <string name="info_word_export">Übernimmt Überschriften, Absätze, Fettdruck, Bilder und Seitenmaße in Word (.docx). Komplexe Layouts und Stile können abweichen.</string>
-    <string name="info_excel_export">Erstellt pro Seite ein Excel-Blatt (.xlsx) mit Zellpositionen und erkannten Zahlen. Verbundene Zellen und komplexe Stile entfallen.</string>
+    <string name="info_word_export">Exportiert bearbeitbaren Text, einfache Tabellen und Bilder nach Word. Das Layout kann abweichen. OCR ersetzt erkannte ganzseitige Scans durch Text. Deaktivieren Sie OCR, um die Scans als Bilder zu behalten.</string>
+    <string name="info_word_page_images">Fügt jede PDF-Seite als Bild in Word ein. Text und Formen lassen sich nicht einzeln bearbeiten. Auf großen Seiten können feine Details unscharf sein.</string>
+    <string name="pptx_include_images">Bilder einbeziehen</string>
+    <string name="info_pptx_hybrid">Behält nach Möglichkeit bearbeitbaren Text und separate Bilder bei. Bei Scans, gedrehten Seiten, Vektorgrafiken oder überlappendem Text kann die ganze Seite als Bild erscheinen.</string>
+    <string name="info_excel_export">Ein Arbeitsblatt pro Seite. Klare Tabellenlinien können verbundene Zellen erhalten. Spalten, Werte und Formatierung prüfen.</string>
     <string name="info_pptx_export">Jede Seite wird zum Bild auf einer PowerPoint-Folie (.pptx). Text und Objekte sind nicht bearbeitbar.</string>
     <string name="pptx_page_images">Seitenbilder</string>
     <string name="pptx_editable_text">Bearbeitbarer Text</string>
@@ -80,6 +83,8 @@
     <string name="linearize_header_inconsistent">Inkonsistent</string>
     <string name="linearize_header_missing">Fehlt</string>
     <string name="ocr_info_body">Ergänzt ausgewählte Seiten ohne lesbaren Text um unsichtbaren Text. Das Original bleibt erhalten. Das enthaltene Modell arbeitet offline.</string>
+    <string name="ocr_include_mixed">Gemischte Seiten einbeziehen</string>
+    <string name="ocr_mixed_body">Erkennt Text offline außerhalb vorhandener Textbereiche. Frühere OCR bleibt erhalten. Kleine oder überlappende Wörter können fehlen.</string>
     <string name="ocr_page_range_label">OCR-Seiten</string>
     <string name="ocr_page_range_hint">Leer für alle oder Bereiche wie 1-3, 5</string>
     <string name="ocr_quality_label">Renderqualität für OCR</string>
@@ -87,4 +92,6 @@
     <string name="saved_scans_title">Gespeicherte Scans</string>
     <string name="saved_scans_description">Vom Scanner gespeicherte PDFs öffnen</string>
     <string name="saved_scans_empty">Noch keine Scans auf diesem Gerät.</string>
+    <string name="scan_rename">Umbenennen</string>
+    <string name="scan_confirm_delete">Diesen privaten Scan löschen?</string>
 </resources>

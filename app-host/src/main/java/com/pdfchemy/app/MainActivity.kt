@@ -1398,12 +1398,12 @@ fun MainApp(
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Text(
-                                text = com.pdfchemy.app.ui.ErrorPresentation.message(context, state.message),
+                                text = com.pdfchemy.app.ui.ErrorPresentation.message(context, state),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
 
-                            if (!(state.technicalDetails ?: state.message).isBlank()) {
+                            if (state.ocrReport == null && !(state.technicalDetails ?: state.message).isBlank()) {
                                 OutlinedCard(
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = RoundedCornerShape(8.dp),
@@ -3551,14 +3551,6 @@ fun RightPanel(
                         Text(stringResource(R.string.remove_metadata), style = MaterialTheme.typography.bodyLarge)
                     }
                     Text(stringResource(R.string.strip_author_creator_editor_ta), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.secondary, modifier = Modifier.padding(start = 28.dp))
-                    if (stripMetadata && pdfAnalysis?.scenario == com.pdfchemy.app.logic.PdfScenario.SIGNED_OFFICIAL) {
-                        Text(
-                            text = stringResource(R.string.warn_signatures),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.padding(top = 2.dp, start = 28.dp)
-                        )
-                    }
                 }
                 Switch(checked = stripMetadata, onCheckedChange = { viewModel.setStripMetadata(it) })
             }
@@ -3568,6 +3560,14 @@ fun RightPanel(
 
 
 
+    // Even a lossless rewrite changes signed bytes. A batch or a provider
+    // replacement may not be covered by the last single-file analysis.
+    Text(
+        text = stringResource(R.string.warn_signatures),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 8.dp)
+    )
     Button(
         onClick = { if (selectedTab == 0) onSaveSingle() else onSaveBatch() },
         modifier = Modifier

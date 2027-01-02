@@ -463,9 +463,10 @@
 <string name="select_pdf_for_ocr">PDF Belgesi Seç</string>
 <string name="ocr_processing_generic">Metin analiz ediliyor ve tanınıyor…</string>
 <string name="action_create_searchable_pdf">Aranabilir PDF Oluştur</string>
-<string name="title_ocr_success">Aranabilir PDF Oluşturuldu!</string>
-<string name="desc_ocr_success">Arama ve metin seçimi için görünmez bir metin katmanı eklendi.</string>
+<string name="title_ocr_success">OCR kopyası kaydedildi</string>
+<string name="desc_ocr_success">Metin eklendi  %1$d\nYalnızca mevcut metin  %2$d\nMetin bulunamadı  %3$d\nSeçim dışında  %4$d</string>
 <string name="error_ocr_failed">OCR metin tanıma başarısız oldu.</string>
+<string name="error_ocr_page">OCR %1$d. sayfada durdu. Kopya kaydedilmedi.\nBaşarısız  %2$d\nİşlenmedi  %3$d\nMetin tanındı  %4$d\nMevcut metin  %5$d\nMetin bulunamadı  %6$d\nSeçim dışında  %7$d</string>
 <string name="history_searchable_ocr_pdf">Aranabilir OCR PDF</string>
 <string name="tool_redact">Karart</string>
 <string name="menu_reflow_reader">Akıllı Okuyucu ve İçindekiler</string>
@@ -1077,7 +1078,7 @@
     <string name="error_storage_recovery">The output could not be saved. Free some storage or choose another folder, then try again.</string>
     <string name="error_password_recovery">This PDF requires a password. Unlock it with the correct password before continuing.</string>
     <string name="redaction_preview_patterns">Find and review selected patterns</string>
-    <string name="ocr_pages_completed">Recognized %1$d of %2$d pages</string>
+    <string name="ocr_pages_completed">%2$d sayfanın %1$d tanesi işlendi</string>
     <string name="ocr_saving_pdf">Saving searchable PDF…</string>
     <string name="table_extractor_error_save">CSV dosyası kaydedilemedi.</string>
     <string name="table_extractor_error_extract">Belgeden tablo verileri çıkarılamadı.</string>

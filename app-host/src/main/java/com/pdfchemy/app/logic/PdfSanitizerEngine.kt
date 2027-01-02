@@ -53,19 +53,7 @@ object PdfSanitizerEngine {
                 null,
                 "{}"
             )
-            SanitizerAuditReport(
-                threatsFound = contract.threatsFound,
-                jsCount = contract.jsCount,
-                launchActionsCount = contract.launchActionsCount,
-                otherActionsCount = contract.otherActionsCount,
-                untrustedUriCount = contract.untrustedUriCount,
-                attachmentCount = contract.attachmentCount,
-                uriCount = contract.uriCount,
-                hasMetadata = contract.hasMetadata,
-                isClean = contract.isClean,
-                isEncrypted = contract.isEncrypted,
-                parseFailed = contract.parseFailed
-            )
+            toReport(contract)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
@@ -93,11 +81,29 @@ object PdfSanitizerEngine {
         return report.jsCount > 0 || report.launchActionsCount > 0 || report.otherActionsCount > 0 || report.untrustedUriCount > 0 || report.isEncrypted || report.parseFailed
     }
 
+    internal fun toReport(contract: SanitizeAuditContract) =
+        SanitizerAuditReport(
+            threatsFound = contract.threatsFound,
+            jsCount = contract.jsCount,
+            launchActionsCount = contract.launchActionsCount,
+            otherActionsCount = contract.otherActionsCount,
+            untrustedUriCount = contract.untrustedUriCount,
+            attachmentCount = contract.attachmentCount,
+            uriCount = contract.uriCount,
+            hasMetadata = contract.hasMetadata,
+            isClean = contract.isClean,
+            isEncrypted = contract.isEncrypted,
+            parseFailed = contract.parseFailed
+        )
+
     suspend fun checkVanguardThreat(
         context: Context,
         pdfUri: Uri
     ): VanguardThreatResult {
-        val report = auditDocumentThreats(context, pdfUri)
+        return classify(pdfUri, auditDocumentThreats(context, pdfUri))
+    }
+
+    internal fun classify(pdfUri: Uri, report: SanitizerAuditReport): VanguardThreatResult {
         if (report.isEncrypted) {
             return VanguardThreatResult.EncryptedCannotVerify(pdfUri)
         }

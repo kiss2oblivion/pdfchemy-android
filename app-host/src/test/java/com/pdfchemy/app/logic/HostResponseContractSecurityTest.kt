@@ -12,6 +12,61 @@ import java.io.File
 @Config(sdk = [33])
 class HostResponseContractSecurityTest {
 
+    @Test fun splitPlansKeepNumericPageIndicesAndRejectMalformedGroups() {
+        for (op in listOf("PLAN_SPLIT_BOOKMARKS", "PLAN_SPLIT_BLANK")) {
+            fun parse(groups: String) = WorkerResponseValidator.validate(op, """{"success":true,"groups":$groups}""")
+            val result = parse("[[0,1],[2]]")
+            val groups = when (result) {
+                is PlanSplitBlankContract -> result.groups
+                is PlanSplitBookmarksContract -> result.groups
+                else -> error("Unexpected contract")
+            }
+            assertEquals(listOf(listOf(0, 1), listOf(2)), groups)
+            for (bad in listOf("[]", "[[]]", "[0]", "[[-1]]", "[[0.5]]", """[["1"]]""",
+                "[[1],[1]]", "[[2,0]]", "[[2147483647]]", (0..100).joinToString(",", "[[", "]]"))) {
+                assertThrows(IllegalArgumentException::class.java) { parse(bad) }
+            }
+        }
+    }
+
+    @Test fun readerCropRequiresFiniteGeometryAndQuarterTurns() {
+        val json = """{"index":3,"left":-20,"bottom":8,"width":200,"height":450,"rotation":90,"correctRaw":true}"""
+        fun parse(input: String) = WorkerResponseValidator.validate("READER_CROP", input) as ReaderCropContract
+        val valid = parse(json)
+        assertTrue(valid.correctRaw)
+        assertEquals(3, valid.index)
+        val wire = valid.crop.wire()
+        assertEquals(valid.crop, com.pdfchemy.app.security.DisplayCrop.parse(wire))
+        listOf(json.replace("90", "91"), json.replace("200", "0"), json.replace("450", "1e90"),
+            json.replace("true", "1"), json.replace("3,", "-1,")).forEach { invalid ->
+            assertSecurityViolation { parse(invalid) }
+        }
+        for (invalid in listOf(wire.copyOf(4), wire.copyOf(6), wire.clone().apply { this[0] = Float.NaN },
+            wire.clone().apply { this[4] = 90.5f })) {
+            assertThrows(IllegalArgumentException::class.java) { com.pdfchemy.app.security.DisplayCrop.parse(invalid) }
+        }
+    }
+
+    @Test fun comparisonGeometryRequiresFiniteOrderedBoxesAndMatchingPageCounts() {
+        val box = """{"left":0,"bottom":0,"right":400,"top":600}"""
+        val g = """{"media":$box,"crop":$box,"rotation":90,"userUnit":1.25}"""
+        val valid = """{"firstPage":1,"pages":[""],"geometry":[$g]}"""
+        val result = WorkerResponseValidator.validate("COMPARE_PAGES", valid) as ComparePagesContract
+        assertEquals(90, result.geometry.single().rotation)
+        assertEquals(1.25, result.geometry.single().userUnit, 0.0)
+        listOf(
+            valid.replace("1.25", "0"),
+            valid.replace("1.25", "1e99"),
+            valid.replace("90", "91"),
+            valid.replace("400", "-1"),
+            valid.replace("[$g]", "[]"),
+            valid.replace("[$g]", "[$g,$g]"),
+            valid.replace("[\"\"]", "[1]")
+        ).forEach { malformed ->
+            assertSecurityViolation { WorkerResponseValidator.validate("COMPARE_PAGES", malformed) }
+        }
+    }
+
     private fun assertSecurityViolation(block: () -> Unit) {
         try {
             block()
@@ -69,6 +124,12 @@ class HostResponseContractSecurityTest {
         assertTrue(repairContract is RepairApplyContract)
         assertTrue((repairContract as RepairApplyContract).success)
         assertEquals(12, repairContract.recoveredPages)
+        assertEquals("U".repeat(12), repairContract.pageChecks)
+        for (invalid in listOf("R", "RRRRRRRRRRRRR", "RRRRRRRRRRR?")) {
+            assertSecurityViolation {
+                WorkerResponseValidator.validate("REPAIR_APPLY", repairJson.dropLast(1) + ""","pageChecks":"$invalid"}""")
+            }
+        }
 
         val tableJson = """{"success":true,"empty":false,"rowCount":8}"""
         val tableContract = WorkerResponseValidator.validate("TABLE_EXTRACT", tableJson)
@@ -136,6 +197,30 @@ class HostResponseContractSecurityTest {
         val hugePayload = "{\"data\":\"" + "A".repeat(1024 * 1024 + 50) + "\"}"
         assertSecurityViolation {
             WorkerResponseValidator.validate("READ_METADATA", hugePayload)
+        }
+    }
+
+    @Test
+    fun outlineIndentationRequiresAnExistingParentAndStaysBounded() {
+        val file = File.createTempFile("outline", ".json")
+        fun parse(rows: String): List<OutlineBookmarkContract> {
+            file.writeText("""{"sections":[],"isScannedOnly":false,"totalPages":2,"bookmarks":[
+                {"title":"a","pageNumber":1,"children":[{"title":"b","pageNumber":1,"children":[$rows]}]}
+            ]}""")
+            return WorkerResponseValidator.parseOutlineFile(file).bookmarks.single().children.single().children
+        }
+        try {
+            val root = """{"title":"parent","pageNumber":1}"""
+            val child = """{"title":"nested","pageNumber":2,"extraDepth":1}"""
+            assertSecurityViolation { parse(child) }
+            assertSecurityViolation { parse("$root," + child.replace("Depth\":1", "Depth\":2")) }
+            assertSecurityViolation { parse("$root," + child.replace("Depth\":1", "Depth\":999")) }
+            val rows = parse("$root,$child,$child,$root")
+            assertEquals(2, rows.size)
+            assertEquals(listOf(2, 2), rows.first().children.map { it.pageNumber })
+            assertTrue(rows.last().children.isEmpty())
+        } finally {
+            file.delete()
         }
     }
 

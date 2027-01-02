@@ -38,8 +38,11 @@
     <string name="visual_diff_preview_unavailable">Previzualizare indisponibilă.</string>
     <string name="compare_inconclusive_count">Pagini fără comparație vizuală: %1$d</string>
     <string name="banner_office_exporter_desc">Convertește local fișiere PDF în Word, Excel sau PowerPoint.</string>
-    <string name="info_word_export">Extrage titlurile, paragrafele, textul aldin, imaginile și dimensiunile paginilor în Word (.docx). Aspectul și formatarea complexă pot diferi.</string>
-    <string name="info_excel_export">Creează o foaie Excel (.xlsx) pentru fiecare pagină, păstrând pozițiile celulelor și numerele recunoscute. Nu păstrează celulele îmbinate sau formatarea complexă.</string>
+    <string name="info_word_export">Exportă în Word text editabil, tabele simple și imagini. Aspectul poate varia. OCR înlocuiește scanările pe pagină întreagă cu textul recunoscut. Dezactivează OCR pentru a păstra imaginile scanate.</string>
+    <string name="info_word_page_images">Inserează în Word fiecare pagină PDF ca imagine. Textul și formele nu se pot edita separat. Detaliile fine pot fi mai puțin clare pe paginile mari.</string>
+    <string name="pptx_include_images">Include imagini</string>
+    <string name="info_pptx_hybrid">Păstrează textul editabil și imaginile separate când este posibil. Scanările, paginile rotite, grafica vectorială și textul suprapus pot necesita o singură imagine a paginii.</string>
+    <string name="info_excel_export">Extrage celulele într-o foaie pe pagină. Chenarele clare pot păstra celulele îmbinate. Verifică poziția coloanelor, valorile și formatarea.</string>
     <string name="info_pptx_export">Fiecare pagină devine o imagine pe un diapozitiv PowerPoint (.pptx). Textul și obiectele nu pot fi editate.</string>
     <string name="pptx_page_images">Imagini ale paginilor</string>
     <string name="pptx_editable_text">Text editabil</string>
@@ -80,6 +83,8 @@
     <string name="linearize_header_inconsistent">Inconsecvent</string>
     <string name="linearize_header_missing">Absent</string>
     <string name="ocr_info_body">Adaugă text invizibil pe paginile selectate fără text lizibil. Păstrează conținutul original și folosește un model offline inclus.</string>
+    <string name="ocr_include_mixed">Include pagini mixte</string>
+    <string name="ocr_mixed_body">Verifică pagina vizibilă offline și adaugă text în afara zonelor cu text existent. OCR anterior rămâne. Unele cuvinte mici sau suprapuse pot lipsi.</string>
     <string name="ocr_page_range_label">Pagini pentru OCR</string>
     <string name="ocr_page_range_hint">Lasă liber pentru toate sau introdu intervale ca 1-3, 5</string>
     <string name="ocr_quality_label">Calitatea redării pentru OCR</string>
@@ -87,4 +92,6 @@
     <string name="saved_scans_title">Scanări salvate</string>
     <string name="saved_scans_description">Deschide PDF-urile salvate de scaner</string>
     <string name="saved_scans_empty">Nu ai scanări salvate pe acest dispozitiv.</string>
+    <string name="scan_rename">Redenumește</string>
+    <string name="scan_confirm_delete">Ștergi această scanare privată?</string>
 </resources>

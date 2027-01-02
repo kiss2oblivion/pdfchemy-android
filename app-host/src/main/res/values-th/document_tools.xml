@@ -38,8 +38,11 @@
     <string name="visual_diff_preview_unavailable">ไม่มีภาพตัวอย่าง</string>
     <string name="compare_inconclusive_count">จำนวนหน้าที่เปรียบเทียบภาพไม่ได้: %1$d</string>
     <string name="banner_office_exporter_desc">แปลง PDF เป็น Word, Excel หรือ PowerPoint บนอุปกรณ์</string>
-    <string name="info_word_export">ส่งออกหัวข้อ ย่อหน้า ตัวหนา ภาพ และขนาดหน้าไปยัง Word (.docx) รูปแบบที่ซับซ้อนอาจเปลี่ยนไป</string>
-    <string name="info_excel_export">สร้างแผ่นงาน Excel (.xlsx) หนึ่งแผ่นต่อหน้า พร้อมตำแหน่งเซลล์และตัวเลขที่อ่านได้ ไม่เก็บการรวมเซลล์และรูปแบบซับซ้อน</string>
+    <string name="info_word_export">ส่งออกข้อความที่แก้ไขได้ ตารางพื้นฐาน และรูปภาพไปยัง Word เค้าโครงอาจเปลี่ยนไป OCR จะแทนที่ภาพสแกนเต็มหน้าด้วยข้อความที่อ่านได้ หากต้องการเก็บภาพสแกนไว้ ให้ปิด OCR</string>
+    <string name="info_word_page_images">แทรกหน้า PDF แต่ละหน้าเป็นรูปภาพใน Word แก้ไขข้อความและรูปร่างแยกกันไม่ได้ รายละเอียดเล็ก ๆ บนหน้าขนาดใหญ่อาจไม่คมชัด</string>
+    <string name="pptx_include_images">รวมรูปภาพ</string>
+    <string name="info_pptx_hybrid">เก็บข้อความที่แก้ไขได้และรูปภาพแยกกันเมื่อทำได้ เอกสารสแกน หน้าที่หมุน ภาพเวกเตอร์ และข้อความที่ซ้อนกันอาจต้องใช้รูปภาพเดียวทั้งหน้า</string>
+    <string name="info_excel_export">หนึ่งแผ่นงานต่อหน้า เส้นตารางที่ชัดเจนอาจช่วยรักษาเซลล์ที่ผสานไว้ โปรดตรวจสอบคอลัมน์ ค่า และรูปแบบ</string>
     <string name="info_pptx_export">แต่ละหน้าเป็นภาพบนสไลด์ PowerPoint (.pptx) แก้ไขข้อความและวัตถุไม่ได้</string>
     <string name="pptx_page_images">ภาพแต่ละหน้า</string>
     <string name="pptx_editable_text">ข้อความที่แก้ไขได้</string>
@@ -80,6 +83,8 @@
     <string name="linearize_header_inconsistent">ไม่สอดคล้อง</string>
     <string name="linearize_header_missing">ไม่มี</string>
     <string name="ocr_info_body">เพิ่มชั้นข้อความที่มองไม่เห็นในหน้าที่เลือกซึ่งไม่มีข้อความที่อ่านได้ เก็บเนื้อหาเดิมและใช้โมเดลออฟไลน์ในตัว</string>
+    <string name="ocr_include_mixed">รวมหน้าที่มีทั้งภาพและข้อความ</string>
+    <string name="ocr_mixed_body">รู้จำข้อความที่เห็นนอกพื้นที่ข้อความเดิมแบบออฟไลน์ โดยเก็บ OCR เดิมไว้ อาจพลาดคำเล็กหรือคำที่ซ้อนกัน</string>
     <string name="ocr_page_range_label">หน้าสำหรับ OCR</string>
     <string name="ocr_page_range_hint">เว้นว่างสำหรับทุกหน้า หรือใส่ช่วง เช่น 1-3, 5</string>
     <string name="ocr_quality_label">คุณภาพการแสดงผลสำหรับ OCR</string>
@@ -87,4 +92,6 @@
     <string name="saved_scans_title">งานสแกนที่บันทึก</string>
     <string name="saved_scans_description">เปิด PDF ที่เครื่องสแกนบันทึกไว้</string>
     <string name="saved_scans_empty">ยังไม่มีงานสแกนในอุปกรณ์นี้</string>
+    <string name="scan_rename">เปลี่ยนชื่อ</string>
+    <string name="scan_confirm_delete">ลบไฟล์สแกนส่วนตัวนี้ไหม</string>
 </resources>

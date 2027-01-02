@@ -47,7 +47,10 @@ fun OfficeExportScreen(
     val continuityUri by viewModel.continuityDocumentUri.collectAsState()
     var selectedUri by remember { mutableStateOf<Uri?>(continuityUri) }
     var selectedFormat by rememberSaveable { mutableStateOf(initialFormat) }
+    var presentationGraphics by rememberSaveable { mutableStateOf(false) }
     var powerPointEditableText by rememberSaveable { mutableStateOf(false) }
+    var wordPageImages by rememberSaveable { mutableStateOf(false) }
+    var wordRecognizeScans by rememberSaveable { mutableStateOf(true) }
     var fileName by remember {
         mutableStateOf(continuityUri?.let { FileUtils.getFileName(context, it) ?: "document.pdf" } ?: "")
     }
@@ -66,7 +69,10 @@ fun OfficeExportScreen(
                 sourceUri = selectedUri!!,
                 destUri = destUri,
                 format = selectedFormat,
-                powerPointEditableText = powerPointEditableText
+                powerPointEditableText = powerPointEditableText,
+                presentationGraphics = presentationGraphics,
+                wordRecognizeScans = wordRecognizeScans,
+                wordPageImages = wordPageImages
             ) {
                 isProcessing = false
             }
@@ -240,25 +246,48 @@ fun OfficeExportScreen(
                 }
             }
 
-            if (selectedFormat == OfficeFormat.POWERPOINT) {
+            if (selectedFormat == OfficeFormat.POWERPOINT || selectedFormat == OfficeFormat.WORD) {
+                val word = selectedFormat == OfficeFormat.WORD
+                val images = if (word) wordPageImages else !powerPointEditableText
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     FilterChip(
-                        selected = !powerPointEditableText,
-                        onClick = { powerPointEditableText = false },
+                        selected = images,
+                        onClick = { if (word) wordPageImages = true else powerPointEditableText = false },
                         label = { Text(stringResource(R.string.pptx_page_images)) },
                         modifier = Modifier.weight(1f),
                         enabled = !isProcessing
                     )
                     FilterChip(
-                        selected = powerPointEditableText,
-                        onClick = { powerPointEditableText = true },
+                        selected = !images,
+                        onClick = { if (word) wordPageImages = false else powerPointEditableText = true },
                         label = { Text(stringResource(R.string.pptx_editable_text)) },
                         modifier = Modifier.weight(1f),
                         enabled = !isProcessing
                     )
+                }
+            }
+
+            if (selectedFormat == OfficeFormat.POWERPOINT && powerPointEditableText) {
+                FilterChip(
+                    selected = presentationGraphics,
+                    onClick = { presentationGraphics = !presentationGraphics },
+                    label = { Text(stringResource(R.string.pptx_include_images)) },
+                    enabled = !isProcessing
+                )
+            }
+
+            if (selectedFormat == OfficeFormat.WORD && !wordPageImages) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = wordRecognizeScans,
+                        onClick = { wordRecognizeScans = !wordRecognizeScans },
+                        label = { Text("OCR") },
+                        enabled = !isProcessing
+                    )
+                    if (wordRecognizeScans) OcrLanguageMenu()
                 }
             }
 
@@ -276,10 +305,16 @@ fun OfficeExportScreen(
                 ) {
                     Text(
                         text = when (selectedFormat) {
-                            OfficeFormat.WORD -> stringResource(R.string.info_word_export)
+                            OfficeFormat.WORD -> stringResource(
+                                if (wordPageImages) R.string.info_word_page_images else R.string.info_word_export
+                            )
                             OfficeFormat.EXCEL -> stringResource(R.string.info_excel_export)
                             OfficeFormat.POWERPOINT -> stringResource(
-                                if (powerPointEditableText) R.string.info_pptx_editable_text else R.string.info_pptx_export
+                                when {
+                                    !powerPointEditableText -> R.string.info_pptx_export
+                                    presentationGraphics -> R.string.info_pptx_hybrid
+                                    else -> R.string.info_pptx_editable_text
+                                }
                             )
                         },
                         style = MaterialTheme.typography.bodyMedium,

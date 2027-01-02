@@ -38,8 +38,11 @@
     <string name="visual_diff_preview_unavailable">पूर्वावलोकन उपलब्ध नहीं है।</string>
     <string name="compare_inconclusive_count">दृश्य तुलना के बिना पेज: %1$d</string>
     <string name="banner_office_exporter_desc">डिवाइस पर PDF को Word, Excel या PowerPoint में बदलें।</string>
-    <string name="info_word_export">शीर्षक, अनुच्छेद, मोटे अक्षर, तस्वीरें और पेज का आकार Word (.docx) में ले जाता है। जटिल लेआउट और शैलियाँ बदल सकती हैं।</string>
-    <string name="info_excel_export">हर पेज के लिए Excel (.xlsx) शीट में सेल की स्थिति और पहचानी गई संख्याएँ रखता है। मर्ज किए गए सेल और जटिल शैलियाँ सुरक्षित नहीं रहतीं।</string>
+    <string name="info_word_export">संपादन योग्य टेक्स्ट, सरल तालिकाएँ और चित्र Word में निर्यात होते हैं। लेआउट बदल सकता है। OCR पूरे पेज के स्कैन को पहचाने गए टेक्स्ट से बदलता है। स्कैन की छवियाँ रखने के लिए इसे बंद करें।</string>
+    <string name="info_word_page_images">PDF के हर पेज को Word में चित्र के रूप में जोड़ता है। टेक्स्ट और आकृतियों को अलग से बदला नहीं जा सकता। बड़े पेजों पर बारीक विवरण धुंधले हो सकते हैं।</string>
+    <string name="pptx_include_images">चित्र शामिल करें</string>
+    <string name="info_pptx_hybrid">जहाँ संभव हो, टेक्स्ट को संपादन योग्य और चित्रों को अलग रखता है। स्कैन, घुमाए गए पेज, वेक्टर ग्राफ़िक्स और एक दूसरे पर लिखे टेक्स्ट के लिए पूरे पेज का चित्र बन सकता है।</string>
+    <string name="info_excel_export">हर पेज की अलग शीट। साफ़ बॉर्डर होने पर मर्ज किए गए सेल बने रह सकते हैं। कॉलम, मान और फ़ॉर्मैट जाँचें।</string>
     <string name="info_pptx_export">हर पेज PowerPoint (.pptx) स्लाइड पर एक तस्वीर बनता है। टेक्स्ट और ऑब्जेक्ट बदले नहीं जा सकते।</string>
     <string name="pptx_page_images">पेज की तस्वीरें</string>
     <string name="pptx_editable_text">संपादन योग्य टेक्स्ट</string>
@@ -80,6 +83,8 @@
     <string name="linearize_header_inconsistent">असंगत</string>
     <string name="linearize_header_missing">अनुपस्थित</string>
     <string name="ocr_info_body">चुने हुए पेजों में जहाँ पढ़ने योग्य टेक्स्ट नहीं है, अदृश्य टेक्स्ट जोड़ता है। मूल सामग्री सुरक्षित रहती है और अंतर्निहित ऑफ़लाइन मॉडल काम करता है।</string>
+    <string name="ocr_include_mixed">मिश्रित पेज शामिल करें</string>
+    <string name="ocr_mixed_body">मौजूदा टेक्स्ट क्षेत्रों के बाहर दिख रहा टेक्स्ट ऑफ़लाइन पहचानता है। पुराना OCR बना रहता है। छोटे या एक-दूसरे पर लिखे शब्द छूट सकते हैं।</string>
     <string name="ocr_page_range_label">OCR के पेज</string>
     <string name="ocr_page_range_hint">सभी के लिए खाली छोड़ें या 1-3, 5 जैसी सीमा दें</string>
     <string name="ocr_quality_label">OCR रेंडरिंग गुणवत्ता</string>
@@ -87,4 +92,6 @@
     <string name="saved_scans_title">सहेजे गए स्कैन</string>
     <string name="saved_scans_description">स्कैनर से सहेजे गए PDF खोलें</string>
     <string name="saved_scans_empty">इस डिवाइस पर अभी कोई स्कैन नहीं है।</string>
+    <string name="scan_rename">नाम बदलें</string>
+    <string name="scan_confirm_delete">यह निजी स्कैन मिटाएँ?</string>
 </resources>

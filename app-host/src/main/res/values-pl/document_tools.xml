@@ -38,8 +38,11 @@
     <string name="visual_diff_preview_unavailable">Podgląd niedostępny.</string>
     <string name="compare_inconclusive_count">Strony bez porównania wizualnego: %1$d</string>
     <string name="banner_office_exporter_desc">Konwertuj PDF na pliki Word, Excel lub PowerPoint na urządzeniu.</string>
-    <string name="info_word_export">Przenosi nagłówki, akapity, pogrubienia, obrazy i wymiary stron do pliku Word (.docx). Złożony układ i style mogą się różnić.</string>
-    <string name="info_excel_export">Tworzy arkusz Excel (.xlsx) dla każdej strony, zachowując położenie komórek i rozpoznane liczby. Nie zachowuje scalonych komórek ani złożonych stylów.</string>
+    <string name="info_word_export">Eksportuje edytowalny tekst, proste tabele i obrazy do Worda. Układ może się zmienić. OCR zastępuje rozpoznane skany całych stron tekstem. Wyłącz OCR, aby zachować obrazy skanów.</string>
+    <string name="info_word_page_images">Wstawia każdą stronę PDF do programu Word jako obraz. Nie można osobno edytować tekstu i kształtów. Na dużych stronach drobne szczegóły mogą stracić ostrość.</string>
+    <string name="pptx_include_images">Dołącz obrazy</string>
+    <string name="info_pptx_hybrid">W miarę możliwości zachowuje edytowalny tekst i osobne obrazy. Skany, obrócone strony, grafika wektorowa i nakładający się tekst mogą wymagać jednego obrazu całej strony.</string>
+    <string name="info_excel_export">Jeden arkusz na stronę. Wyraźne obramowania mogą zachować scalone komórki. Sprawdź kolumny, wartości i formatowanie.</string>
     <string name="info_pptx_export">Każda strona staje się obrazem na slajdzie PowerPoint (.pptx). Tekstu i obiektów nie można edytować.</string>
     <string name="pptx_page_images">Obrazy stron</string>
     <string name="pptx_editable_text">Tekst do edycji</string>
@@ -80,6 +83,8 @@
     <string name="linearize_header_inconsistent">Niespójny</string>
     <string name="linearize_header_missing">Brak</string>
     <string name="ocr_info_body">Dodaje niewidoczny tekst na wybranych stronach bez czytelnego tekstu. Zachowuje treść i używa wbudowanego modelu offline.</string>
+    <string name="ocr_include_mixed">Uwzględnij strony mieszane</string>
+    <string name="ocr_mixed_body">Rozpoznaje widoczny tekst offline poza istniejącymi obszarami tekstu. Zachowuje wcześniejszy OCR. Może pomijać małe lub nakładające się słowa.</string>
     <string name="ocr_page_range_label">Strony do OCR</string>
     <string name="ocr_page_range_hint">Puste oznacza wszystkie. Możesz podać zakresy, np. 1-3, 5</string>
     <string name="ocr_quality_label">Jakość renderowania OCR</string>
@@ -87,4 +92,6 @@
     <string name="saved_scans_title">Zapisane skany</string>
     <string name="saved_scans_description">Otwórz pliki PDF zapisane przez skaner</string>
     <string name="saved_scans_empty">Brak zapisanych skanów na urządzeniu.</string>
+    <string name="scan_rename">Zmień nazwę</string>
+    <string name="scan_confirm_delete">Usunąć ten prywatny skan?</string>
 </resources>

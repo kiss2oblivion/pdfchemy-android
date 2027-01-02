@@ -68,9 +68,9 @@ class SplitPublicationIntegrityTest {
             }
             coEvery { PdfGateway.executeEngine(any(), "GET_PAGE_COUNT", any(), any(), any()) } returns PageCountContract(2)
             coEvery { PdfGateway.executeEngine(any(), "PLAN_SPLIT_BLANK", any(), any(), any()) } returns
-                PlanSplitBlankContract(true, listOf(listOf("1"), listOf("2")))
+                PlanSplitBlankContract(true, listOf(listOf(0), listOf(1)))
             coEvery { PdfGateway.executeEngine(any(), "PLAN_SPLIT_BOOKMARKS", any(), any(), any()) } returns
-                PlanSplitBookmarksContract(true, listOf(listOf("1"), listOf("2")))
+                PlanSplitBookmarksContract(true, listOf(listOf(0), listOf(1)))
         }
 
         fun publishAll() = uris.forEach(OutputPolicy::markPublished)

@@ -78,6 +78,17 @@ import com.pdfchemy.app.logic.StampType
 import com.pdfchemy.app.logic.TextAnnotation
 import com.pdfchemy.app.utils.FileUtils
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
+
+internal class ReadyEditor(
+    val entry: Uri?, val source: Uri, val snapshot: DocumentStager.StagedLease,
+    val title: String?, val id: String, val pages: Int
+) {
+    val uri get() = snapshot.document.uri
+    val session = com.pdfchemy.app.logic.EditorSession()
+    var page = 0
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -92,48 +103,59 @@ fun PdfEditorScreen(
     val scope = rememberCoroutineScope()
     val session = viewModel.editorSession
     var sessionTick by remember { mutableIntStateOf(0) }
-    val pageModifications = remember(sessionTick) { session.getModifications() }
 
     val continuityUri by viewModel.continuityDocumentUri.collectAsState()
     val effectiveInitialPdfUri = initialPdfUri ?: continuityUri
-    remember(effectiveInitialPdfUri) {
-        if (effectiveInitialPdfUri != null && viewModel.editorSourceUri != effectiveInitialPdfUri) {
-            session.clear(); viewModel.editorSourceUri = effectiveInitialPdfUri; viewModel.editorUri = effectiveInitialPdfUri; viewModel.editorPage = 0
-        }
-        true
+    var requestedUri by remember(effectiveInitialPdfUri) {
+        mutableStateOf(if (viewModel.editorSourceUri == effectiveInitialPdfUri) {
+            viewModel.editorUri ?: effectiveInitialPdfUri
+        } else effectiveInitialPdfUri)
     }
-    var requestedUri by remember(effectiveInitialPdfUri) { mutableStateOf(viewModel.editorUri ?: effectiveInitialPdfUri) }
     var entryPage by androidx.compose.runtime.saveable.rememberSaveable(effectiveInitialPdfUri, initialPageIndex) {
         mutableStateOf(initialPageIndex)
     }
     var reloadTrigger by remember { mutableIntStateOf(0) }
-    var selectedPdfUri by remember(requestedUri, reloadTrigger) { mutableStateOf<Uri?>(null) }
-    var documentId by remember(requestedUri, reloadTrigger) { mutableStateOf("") }
+    // Only reattach a live document from this entry. An explicit open, including
+    // opening the same URI again, must stage and validate a fresh candidate.
+    val retained = remember(effectiveInitialPdfUri, requestedUri, reloadTrigger) {
+        viewModel.editorDocument?.takeIf {
+            reloadTrigger == 0 && it.entry == effectiveInitialPdfUri && it.source == requestedUri
+        }
+    }
+    var ready by remember(requestedUri, reloadTrigger) { mutableStateOf<ReadyEditor?>(null) }
+    val selectedPdfUri = ready?.uri
+    val documentId = ready?.id.orEmpty()
+    val totalPages = ready?.pages ?: 0
+    val pageModifications = remember(ready, sessionTick) {
+        if (ready != null) session.getModifications() else emptyMap()
+    }
     val rememberPosition by viewModel.isRememberPositionEnabled.collectAsState()
-    var totalPages by remember(requestedUri, reloadTrigger) { mutableIntStateOf(0) }
-    var currentPageIndex by remember(requestedUri, reloadTrigger) { mutableIntStateOf(viewModel.editorPage) }
+    var currentPageIndex by remember(requestedUri, reloadTrigger) {
+        mutableIntStateOf(retained?.page ?: 0)
+    }
+    var rendered by remember(requestedUri, reloadTrigger) { mutableStateOf<Pair<Int, Boolean>?>(null) }
     var currentPageBitmap by remember(requestedUri, reloadTrigger) { mutableStateOf<Bitmap?>(null) }
     var secondaryPageBitmap by remember(requestedUri, reloadTrigger) { mutableStateOf<Bitmap?>(null) }
     var isRenderingPage by remember(requestedUri, reloadTrigger) { mutableStateOf(requestedUri != null) }
     var documentLoading by remember(requestedUri, reloadTrigger) { mutableStateOf(requestedUri != null) }
     var loadFailed by remember(requestedUri, reloadTrigger) { mutableStateOf(false) }
 
-    var pendingInput by remember { mutableStateOf<Uri?>(null) }
+    var pendingInput by remember(requestedUri, reloadTrigger) { mutableStateOf<Uri?>(null) }
     var pendingTextPage by remember { mutableIntStateOf(0) }
-    SideEffect { viewModel.editorUri = requestedUri; viewModel.editorPage = currentPageIndex }
+    SideEffect { ready?.page = currentPageIndex }
     fun changeInput(uri: Uri) {
-        session.clear(); sessionTick++
-        viewModel.editorSourceUri = uri
-        selectedPdfUri = null
-        viewModel.editorPage = 0
+        viewModel.closeEditor(ready)
+        ready = null
         requestedUri = uri
         reloadTrigger++
     }
-    var showUnsavedDialog by remember { mutableStateOf(false) }
-    var leaveAfterSave by remember { mutableStateOf(false) }
+    var showUnsavedDialog by remember(requestedUri, reloadTrigger) { mutableStateOf(false) }
+    var leaveAfterSave by remember(requestedUri, reloadTrigger) { mutableStateOf(false) }
+    var saving by remember(requestedUri, reloadTrigger) { mutableStateOf(false) }
 
     fun handleBack() {
-        if (session.isDirty) {
+        if (saving) return
+        if (ready != null && session.isDirty) {
             leaveAfterSave = true
             showUnsavedDialog = true
         } else {
@@ -174,22 +196,22 @@ fun PdfEditorScreen(
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
 
     // Dialogs & Sheets
-    var showTextDialog by remember { mutableStateOf(false) }
-    var pendingTextPosition by remember { mutableStateOf<Offset?>(null) }
+    var showTextDialog by remember(requestedUri, reloadTrigger) { mutableStateOf(false) }
+    var pendingTextPosition by remember(requestedUri, reloadTrigger) { mutableStateOf<Offset?>(null) }
     var textInputContent by remember { mutableStateOf("") }
     var textFontSize by remember { mutableFloatStateOf(16f) }
     var textColorOption by remember { mutableStateOf(Color.Black) }
 
     var showStampPicker by remember { mutableStateOf(false) }
     var showColorPicker by remember { mutableStateOf(false) }
-    var showPageJumpDialog by remember { mutableStateOf(false) }
+    var showPageJumpDialog by remember(requestedUri, reloadTrigger) { mutableStateOf(false) }
 
     val isVanguardEnabled by viewModel.isVanguardEnabled.collectAsState()
-    var showVanguardBlockedDialog by remember { mutableStateOf(false) }
-    var showVanguardDamagedDialog by remember { mutableStateOf(false) }
-    var showVanguardEncryptedDialog by remember { mutableStateOf(false) }
-    var isVanguardScanning by remember { mutableStateOf(false) }
-    var vanguardScanningFileName by remember { mutableStateOf<String?>(null) }
+    var showVanguardBlockedDialog by remember(requestedUri, reloadTrigger) { mutableStateOf(false) }
+    var showVanguardDamagedDialog by remember(requestedUri, reloadTrigger) { mutableStateOf(false) }
+    var showVanguardEncryptedDialog by remember(requestedUri, reloadTrigger) { mutableStateOf(false) }
+    var isVanguardScanning by remember(requestedUri, reloadTrigger) { mutableStateOf(false) }
+    var vanguardScanningFileName by remember(requestedUri, reloadTrigger) { mutableStateOf<String?>(null) }
 
     if (showVanguardBlockedDialog) {
         AlertDialog(
@@ -328,15 +350,17 @@ fun PdfEditorScreen(
         val requestVersion = reloadTrigger
         documentLoading = true
         guardDocumentLoad(onFailure = {
-            if (requestVersion == reloadTrigger) {
+            if (isActive && requestVersion == reloadTrigger) {
                 loadFailed = true
                 documentLoading = false
                 isRenderingPage = false
             }
         }) {
-            val snapshot = DocumentStager.stageDocumentCancellationSafe(context, originalUri)
+            val snapshot = retained?.snapshot ?: DocumentStager.stageDocumentCancellationSafe(context, originalUri)
+            var accepted = false
             val uri = snapshot.document.uri
             try {
+                ensureActive()
                 if (isVanguardEnabled) {
                     isVanguardScanning = true
                     vanguardScanningFileName = com.pdfchemy.app.utils.FileUtils.getFileName(context, uri)
@@ -361,25 +385,48 @@ fun PdfEditorScreen(
                 }
                 val count = PdfEditor.getPageCount(context, uri)
                 require(count > 0)
-                val id = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val id = retained?.id ?: kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     com.pdfchemy.app.utils.DocumentIdentity.getOrMigrateDocumentId(context, originalUri, snapshot.document)
                 }
                 if (requestVersion != reloadTrigger) return@guardDocumentLoad
                 val requestedPage = entryPage
                 entryPage = null
-                val page = if (requestedPage != null) {
+                val page = if (retained != null) {
+                    check(retained.pages == count) { "Editor snapshot page count changed" }
+                    retained.page
+                } else if (requestedPage != null) {
                     requestedPage
                 } else if (rememberPosition) {
                     com.pdfchemy.app.utils.DocumentIdentity.getSavedEditorPage(context, id, currentPageIndex)
                 } else currentPageIndex
-                currentPageIndex = page.coerceIn(0, count - 1)
-                documentId = id
-                totalPages = count
-                selectedPdfUri = uri
+                val target = page.coerceIn(0, count - 1)
+                val dual = isDualPageMode && target + 1 < count
+                val first = if (dual) PdfEditor.renderDualPageBitmaps(context, uri, target, target + 1)
+                    else com.pdfchemy.app.logic.DualPageBitmaps(PdfEditor.renderPageBitmap(context, uri, target), null)
+                if (!isActive || requestVersion != reloadTrigger || first.leftPage == null || dual && first.rightPage == null) {
+                    first.leftPage?.recycle()
+                    first.rightPage?.recycle()
+                    ensureActive()
+                    if (requestVersion != reloadTrigger) return@guardDocumentLoad
+                    error("Editor preview unavailable")
+                }
+                val document = retained ?: ReadyEditor(
+                    effectiveInitialPdfUri, originalUri, snapshot, DocumentStager.displayName(uri), id, count
+                )
+                viewModel.acceptEditor(document)
+                accepted = true
+                currentPageIndex = target
+                currentPageBitmap = first.leftPage
+                secondaryPageBitmap = first.rightPage
+                rendered = target to dual
+                isRenderingPage = false
+                ready = document
                 documentLoading = false
-                kotlinx.coroutines.awaitCancellation()
             } finally {
-                snapshot.discard(originalUri)
+                if (!accepted) {
+                    if (retained == null) snapshot.discard(originalUri)
+                    else if (isActive) viewModel.closeEditor(retained)
+                }
             }
         }
     }
@@ -391,7 +438,16 @@ fun PdfEditorScreen(
     }
     // Render current page(s) with immediate recycling
     LaunchedEffect(selectedPdfUri, currentPageIndex, totalPages, isDualPageMode) {
+        val target = currentPageIndex to (isDualPageMode && currentPageIndex + 1 < totalPages)
+        if (target == rendered) {
+            isRenderingPage = false
+            return@LaunchedEffect
+        }
         guardDocumentLoad(onFailure = {
+            if (!isActive) return@guardDocumentLoad
+            viewModel.closeEditor(ready)
+            ready = null
+            loadFailed = true
             isRenderingPage = false
             showVanguardDamagedDialog = true
         }) {
@@ -400,6 +456,12 @@ fun PdfEditorScreen(
                     isRenderingPage = true
                     if (isDualPageMode && currentPageIndex + 1 < totalPages) {
                         val dual = PdfEditor.renderDualPageBitmaps(context, uri, currentPageIndex, currentPageIndex + 1, targetWidth = 720)
+                        if (!isActive || dual.leftPage == null || dual.rightPage == null) {
+                            dual.leftPage?.recycle()
+                            dual.rightPage?.recycle()
+                            ensureActive()
+                            error("Editor spread unavailable")
+                        }
                         val oldLeft = currentPageBitmap
                         val oldRight = secondaryPageBitmap
                         currentPageBitmap = dual.leftPage
@@ -407,7 +469,11 @@ fun PdfEditorScreen(
                         if (oldLeft != null && oldLeft != dual.leftPage && !oldLeft.isRecycled) oldLeft.recycle()
                         if (oldRight != null && oldRight != dual.rightPage && !oldRight.isRecycled) oldRight.recycle()
                     } else {
-                        val newBmp = PdfEditor.renderPageBitmap(context, uri, currentPageIndex, targetWidth = 1080)
+                        val newBmp = requireNotNull(PdfEditor.renderPageBitmap(context, uri, currentPageIndex, targetWidth = 1080))
+                        if (!isActive) {
+                            newBmp.recycle()
+                            return@guardDocumentLoad
+                        }
                         val oldLeft = currentPageBitmap
                         val oldRight = secondaryPageBitmap
                         currentPageBitmap = newBmp
@@ -415,6 +481,7 @@ fun PdfEditorScreen(
                         if (oldLeft != null && oldLeft != newBmp && !oldLeft.isRecycled) oldLeft.recycle()
                         if (oldRight != null && !oldRight.isRecycled) oldRight.recycle()
                     }
+                    rendered = target
                     isRenderingPage = false
                 }
             }
@@ -422,40 +489,75 @@ fun PdfEditorScreen(
 
     }
 
-    val currentMod = remember(sessionTick, currentPageIndex) { session.getModification(currentPageIndex) }
+    val currentMod = remember(ready, sessionTick, currentPageIndex) { session.getModification(currentPageIndex) }
 
     // PDF File Picker
     val pdfPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            if (session.isDirty) { pendingInput = uri; leaveAfterSave = false; showUnsavedDialog = true }
+            if (ready != null && session.isDirty) { pendingInput = uri; leaveAfterSave = false; showUnsavedDialog = true }
             else changeInput(uri)
         }
     }
 
+    DisposableEffect(requestedUri, reloadTrigger) {
+        if (retained == null) viewModel.closeEditor(viewModel.editorDocument)
+        onDispose {
+            if (context.findActivity()?.isChangingConfigurations != true) {
+                viewModel.closeEditor(ready ?: retained)
+            }
+            ready = null
+        }
+    }
+
     // Save Modified PDF Launcher
+    var chooser by remember { mutableStateOf<ReadyEditor?>(null) }
     val savePdfLauncher = rememberPreferredDocumentCreator("application/pdf") { destUri ->
-        if (destUri != null && selectedPdfUri != null) {
+        val owner = chooser
+        chooser = null
+        val next = pendingInput
+        val exit = leaveAfterSave
+        pendingInput = null
+        leaveAfterSave = false
+        if (destUri == null || owner == null || owner !== ready || saving) {
+            if (destUri != null) com.pdfchemy.app.logic.OutputPolicy.deleteIfFresh(context, destUri)
+        } else {
+            val captured = session.getModifications()
+            saving = true
             viewModel.exportEditedPdf(
-                context = context,
-                sourceUri = selectedPdfUri!!,
+                context = context.applicationContext,
+                sourceUri = owner.uri,
                 destUri = destUri,
-                modifications = pageModifications
+                modifications = captured,
+                onCancelled = { saving = false }
             ) { success ->
+                if (!saving || owner !== ready) return@exportEditedPdf
+                saving = false
                 if (success) {
-                    session.markSaved()
-                    sessionTick++
-                    pendingInput?.let { changeInput(it); pendingInput = null }
+                    val unchanged = session.getModifications() == captured
+                    if (unchanged) {
+                        session.markSaved()
+                        sessionTick++
+                    }
                     viewModel.notifySuccess(
                         context.getString(R.string.editor_export_success_title),
                         context.getString(R.string.editor_export_success_desc),
                         destUri
                     )
-                    if (leaveAfterSave) { leaveAfterSave = false; onBack() }
+                    if (unchanged) {
+                        if (next != null) changeInput(next) else if (exit) onBack()
+                    }
                 }
             }
-        } else { pendingInput = null; leaveAfterSave = false }
+        }
+    }
+
+    fun saveCopy() {
+        val owner = ready ?: return
+        if (saving || chooser != null) return
+        chooser = owner
+        savePdfLauncher.launch(FileUtil.generateSuggestedName(context, owner.uri, "edited", "Document", "pdf"))
     }
 
     @Composable
@@ -470,109 +572,122 @@ fun PdfEditorScreen(
             onShape = { session.addShape(pageIndex, it); sessionTick++ })
     }
 
+    val splitActions = configuration.screenWidthDp < 600
+    @Composable
+    fun EditingActions() {
+        // Chronological Undo
+        IconButton(
+            onClick = {
+                session.undo()?.let { affectedPage ->
+                    if (affectedPage in 0 until totalPages && affectedPage != currentPageIndex) {
+                        currentPageIndex = affectedPage
+                    }
+                }
+                sessionTick++
+            },
+            enabled = session.canUndo
+        ) {
+            Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = stringResource(R.string.action_undo))
+        }
+
+        // Chronological Redo
+        IconButton(
+            onClick = {
+                session.redo()?.let { affectedPage ->
+                    if (affectedPage in 0 until totalPages && affectedPage != currentPageIndex) {
+                        currentPageIndex = affectedPage
+                    }
+                }
+                sessionTick++
+            },
+            enabled = session.canRedo
+        ) {
+            Icon(Icons.AutoMirrored.Rounded.Redo, contentDescription = stringResource(R.string.action_redo))
+        }
+
+        // Rotate Current Page (tracked chronologically)
+        IconButton(
+            onClick = {
+                session.rotatePage(currentPageIndex, 90)
+                sessionTick++
+            }
+        ) {
+            Icon(Icons.AutoMirrored.Rounded.RotateRight, contentDescription = stringResource(R.string.action_rotate))
+        }
+
+        // Dual Page Spread Toggle (Fold & Tablet)
+        if (totalPages > 1 && isWideScreen) {
+            IconButton(onClick = { isDualPageMode = !isDualPageMode }) {
+                Icon(
+                    imageVector = if (isDualPageMode) Icons.AutoMirrored.Rounded.MenuBook else Icons.Rounded.AutoStories,
+                    contentDescription = stringResource(if (isDualPageMode) R.string.reader_single_page else R.string.reader_dual_page_spread),
+                    tint = if (isDualPageMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        // Flip Model Tabletop / Desk Mode Toggle
+        IconButton(onClick = { forceTabletopMode = !forceTabletopMode }) {
+            Icon(
+                imageVector = if (isTabletopMode) Icons.Rounded.LaptopMac else Icons.Rounded.PhoneAndroid,
+                contentDescription = stringResource(if (isTabletopMode) R.string.flip_fullscreen_mode else R.string.flip_tabletop_mode),
+                tint = if (isTabletopMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(
-                            text = if (selectedPdfUri != null) FileUtils.getFileName(context, selectedPdfUri!!) ?: stringResource(R.string.menu_edit_pdf) else stringResource(R.string.menu_edit_pdf),
-                            style = MaterialTheme.typography.titleMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (totalPages > 0) {
+            Column {
+                TopAppBar(
+                    title = {
+                        Column {
                             Text(
-                                text = stringResource(R.string.editor_page_indicator, currentPageIndex + 1, totalPages),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = ready?.title ?: stringResource(R.string.menu_edit_pdf),
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                        }
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = { handleBack() }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.desc_back))
-                    }
-                },
-                actions = {
-                    if (selectedPdfUri != null && totalPages > 0) {
-                        // Chronological Undo
-                        IconButton(
-                            onClick = {
-                                session.undo()?.let { affectedPage ->
-                                    if (affectedPage in 0 until totalPages && affectedPage != currentPageIndex) {
-                                        currentPageIndex = affectedPage
-                                    }
-                                }
-                                sessionTick++
-                            },
-                            enabled = session.canUndo
-                        ) {
-                            Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = stringResource(R.string.action_undo))
-                        }
-
-                        // Chronological Redo
-                        IconButton(
-                            onClick = {
-                                session.redo()?.let { affectedPage ->
-                                    if (affectedPage in 0 until totalPages && affectedPage != currentPageIndex) {
-                                        currentPageIndex = affectedPage
-                                    }
-                                }
-                                sessionTick++
-                            },
-                            enabled = session.canRedo
-                        ) {
-                            Icon(Icons.AutoMirrored.Rounded.Redo, contentDescription = stringResource(R.string.action_redo))
-                        }
-
-                        // Rotate Current Page (tracked chronologically)
-                        IconButton(
-                            onClick = {
-                                session.rotatePage(currentPageIndex, 90)
-                                sessionTick++
-                            }
-                        ) {
-                            Icon(Icons.AutoMirrored.Rounded.RotateRight, contentDescription = stringResource(R.string.action_rotate))
-                        }
-
-                        // Dual Page Spread Toggle (Fold & Tablet)
-                        if (totalPages > 1 && isWideScreen) {
-                            IconButton(onClick = { isDualPageMode = !isDualPageMode }) {
-                                Icon(
-                                    imageVector = if (isDualPageMode) Icons.AutoMirrored.Rounded.MenuBook else Icons.Rounded.AutoStories,
-                                    contentDescription = stringResource(if (isDualPageMode) R.string.reader_single_page else R.string.reader_dual_page_spread),
-                                    tint = if (isDualPageMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            if (totalPages > 0) {
+                                Text(
+                                    text = stringResource(R.string.editor_page_indicator, currentPageIndex + 1, totalPages),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
-
-                        // Flip Model Tabletop / Desk Mode Toggle
-                        IconButton(onClick = { forceTabletopMode = !forceTabletopMode }) {
-                            Icon(
-                                imageVector = if (isTabletopMode) Icons.Rounded.LaptopMac else Icons.Rounded.PhoneAndroid,
-                                contentDescription = stringResource(if (isTabletopMode) R.string.flip_fullscreen_mode else R.string.flip_tabletop_mode),
-                                tint = if (isTabletopMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = { handleBack() }) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.desc_back))
                         }
-
-                        // Save Modified PDF
-                        FilledTonalButton(
-                            onClick = {
-                                val suggestedName = FileUtil.generateSuggestedName(context, selectedPdfUri, "edited", "Document", "pdf")
-                                savePdfLauncher.launch(suggestedName)
-                            },
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                        ) {
-                            Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(stringResource(R.string.save), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    },
+                    actions = {
+                        if (selectedPdfUri != null && totalPages > 0) {
+                            if (!splitActions) EditingActions()
+                            // Save Modified PDF
+                            FilledTonalButton(
+                                enabled = !saving && chooser == null && !isRenderingPage,
+                                onClick = ::saveCopy,
+                                modifier = Modifier.widthIn(max = 144.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(stringResource(R.string.save), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            }
                         }
                     }
+                )
+                if (splitActions && selectedPdfUri != null && totalPages > 0) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) { EditingActions() }
                 }
-            )
+            }
         },
         bottomBar = {
             if (selectedPdfUri != null && totalPages > 0 && !isTabletopMode) {
@@ -1119,7 +1234,7 @@ fun PdfEditorScreen(
         )
     }
 
-    if (showUnsavedDialog) {
+    if (showUnsavedDialog && ready != null) {
         AlertDialog(
             onDismissRequest = { showUnsavedDialog = false; pendingInput = null; leaveAfterSave = false },
             title = { Text(stringResource(R.string.dialog_unsaved_title)) },
@@ -1128,8 +1243,7 @@ fun PdfEditorScreen(
                 Button(
                     onClick = {
                         showUnsavedDialog = false
-                        val suggestedName = FileUtil.generateSuggestedName(context, selectedPdfUri, "edited", "Document", "pdf")
-                        savePdfLauncher.launch(suggestedName)
+                        saveCopy()
                     }
                 ) {
                     Text(stringResource(R.string.dialog_unsaved_save))

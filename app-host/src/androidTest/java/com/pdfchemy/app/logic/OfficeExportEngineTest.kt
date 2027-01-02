@@ -269,6 +269,70 @@ class OfficeExportEngineTest {
     }
 
     @Test
+    fun hybridSlidesKeepSeparateImagesAndUseOneCompositeForUnsafeOverlays() = runBlocking<Unit> {
+        val source = File.createTempFile("hybrid", ".pdf", context.cacheDir)
+        val output = File.createTempFile("hybrid", ".pptx", context.cacheDir)
+        try {
+            PDDocument().use { doc ->
+                val bitmap = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+                val picture = try {
+                    bitmap.eraseColor(Color.BLUE)
+                    LosslessFactory.createFromImage(doc, bitmap)
+                } finally { bitmap.recycle() }
+                for (index in 0..2) {
+                    val page = PDPage(PDRectangle(640f, 360f)).also(doc::addPage)
+                    PDPageContentStream(doc, page).use { cs ->
+                        cs.drawImage(picture, 42f, 40f, 60f, 50f)
+                        cs.drawImage(picture, 200f, 90f, 90f, 75f)
+                        cs.beginText()
+                        cs.setFont(PDType1Font.HELVETICA, 12f)
+                        cs.newLineAtOffset(48f, if (index == 1) 60f else 284f)
+                        cs.showText(if (index == 0) "Editable heading" else "Covered marker")
+                        cs.endText()
+                        if (index == 2) {
+                            cs.addRect(32f, 260f, 220f, 58f)
+                            cs.fill()
+                        }
+                    }
+                }
+                doc.save(source)
+            }
+            val original = source.readBytes()
+            val report = OfficeExportEngine.exportToPowerPoint(context, Uri.fromFile(source), Uri.fromFile(output),
+                editableText = true, includeGraphics = true).getOrThrow()
+            assertEquals(3, report.pageCount)
+            assertArrayEquals(original, source.readBytes())
+            ZipFile(output).use { zip ->
+                val first = readOpenXml(zip, "ppt/slides/slide1.xml")
+                assertEquals(2, first.getElementsByTagNameNS("*", "pic").length)
+                assertEquals("Editable heading", first.getElementsByTagNameNS("*", "t").item(0).textContent)
+                assertEquals(1, first.getElementsByTagNameNS("*", "t").length)
+                val offsets = first.getElementsByTagNameNS("*", "off")
+                val sizes = first.getElementsByTagNameNS("*", "ext")
+                for ((i, coords) in listOf(listOf(42, 270, 60, 50), listOf(200, 195, 90, 75)).withIndex()) {
+                    val pos = offsets.item(i) as org.w3c.dom.Element
+                    val size = sizes.item(i) as org.w3c.dom.Element
+                    assertEquals(coords.map { it * 19050 }, listOf(pos.getAttribute("x").toInt(), pos.getAttribute("y").toInt(),
+                        size.getAttribute("cx").toInt(), size.getAttribute("cy").toInt()))
+                }
+                assertEquals(1, zip.entries().asSequence().count { it.name.startsWith("ppt/media/image_") })
+                for (i in 2..3) {
+                    val slide = readOpenXml(zip, "ppt/slides/slide$i.xml")
+                    assertEquals(1, slide.getElementsByTagNameNS("*", "pic").length)
+                    assertEquals(0, slide.getElementsByTagNameNS("*", "t").length)
+                    assertNotNull(zip.getEntry("ppt/media/image$i.jpeg"))
+                }
+            }
+            androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("officeFixtureRun")?.let { run ->
+                require(run.matches(Regex("[a-zA-Z0-9_-]+")))
+                val dir = File(context.getExternalFilesDir(null), "office-fixtures/$run").apply { mkdirs() }
+                source.copyTo(File(dir, "hybrid.pdf"))
+                output.copyTo(File(dir, "hybrid.pptx"))
+            }
+        } finally { source.delete(); output.delete() }
+    }
+
+    @Test
     fun powerpointEditableModeUsesTextBoxesAndFallsBackForGraphicPages() = runBlocking {
         val source = File.createTempFile("editable_presentation_", ".pdf", context.cacheDir)
         val output = File.createTempFile("editable_presentation_", ".pptx", context.cacheDir)
@@ -420,6 +484,11 @@ class OfficeExportEngineTest {
             val texts = document.getElementsByTagNameNS(wordNamespace, "t")
             assertTrue((0 until texts.length).any { texts.item(it).textContent.contains("Română și русский текст.") })
             assertEquals(1, document.getElementsByTagNameNS(wordNamespace, "drawing").length)
+            val extent = document.getElementsByTagNameNS(
+                "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing", "extent"
+            ).item(0) as org.w3c.dom.Element
+            assertEquals("40 PDF points in EMU", "508000", extent.getAttribute("cx"))
+            assertEquals("40 PDF points in EMU", "508000", extent.getAttribute("cy"))
             assertNotNull(zip.getEntry("word/media/image_1.png"))
             val relationships = readOpenXml(zip, "word/_rels/document.xml.rels")
             assertEquals(1, relationships.getElementsByTagNameNS("http://schemas.openxmlformats.org/package/2006/relationships", "Relationship").let { nodes ->
@@ -487,6 +556,104 @@ class OfficeExportEngineTest {
             assertEquals("Second", second.getValue("A1").textContent)
             assertEquals("42", second.getValue("B1").textContent)
         }
+    }
+
+    @Test
+    fun separatedTablesUseIndependentColumnsAndRuledSpans() = runBlocking {
+        val input = File.createTempFile("separate", ".pdf", context.cacheDir)
+        val output = File.createTempFile("separate", ".xlsx", context.cacheDir)
+        try {
+            PDDocument().use { pdf ->
+                val page = PDPage().also(pdf::addPage)
+                PDPageContentStream(pdf, page).use { cs ->
+                    fun cell(s: String, x: Float, y: Float) {
+                        cs.beginText()
+                        cs.setFont(PDType1Font.HELVETICA, 10f)
+                        cs.newLineAtOffset(x, y)
+                        cs.showText(s)
+                        cs.endText()
+                    }
+                    fun rule(x: Float, y: Float, x2: Float, y2: Float) {
+                        cs.moveTo(x, y)
+                        cs.lineTo(x2, y2)
+                        cs.stroke()
+                    }
+                    for (y in listOf(740f, 700f, 660f, 580f)) rule(40f, y, 520f, y)
+                    rule(200f, 620f, 520f, 620f)
+                    for (x in listOf(40f, 200f, 520f)) rule(x, 580f, x, 740f)
+                    rule(360f, 580f, 360f, 700f)
+                    cell("ID", 48f, 715f)
+                    cell("Readings", 240f, 715f)
+                    cell("Series", 48f, 675f)
+                    cell("Day", 208f, 675f)
+                    cell("Value", 368f, 675f)
+                    cell("00032", 48f, 635f)
+                    cell("Mon", 208f, 635f)
+                    cell("12.50", 368f, 635f)
+                    cell("Tue", 208f, 595f)
+                    cell("-0.75", 368f, 595f)
+                    cell("ID", 82f, 465f)
+                    cell("Status", 278f, 465f)
+                    cell("9876543210123456", 82f, 445f)
+                    cell("=10+2", 278f, 445f)
+                }
+                pdf.save(input)
+            }
+            val source = input.readBytes()
+            val report = OfficeExportEngine.exportToExcel(context, Uri.fromFile(input), Uri.fromFile(output)).getOrThrow()
+            assertArrayEquals(source, input.readBytes())
+            assertEquals(14, report.itemsExtracted)
+            ZipFile(output).use { zip ->
+                val sheet = readOpenXml(zip, "xl/worksheets/sheet1.xml")
+                val cells = cellsByReference(sheet)
+                val merged = sheet.getElementsByTagNameNS("*", "mergeCell")
+                assertEquals(setOf("B1:C1", "A3:A4"), (0 until merged.length).map {
+                    (merged.item(it) as org.w3c.dom.Element).getAttribute("ref")
+                }.toSet())
+                assertEquals("00032", cells.getValue("A3").textContent)
+                assertFalse(cells.containsKey("A4"))
+                assertEquals("n", cells.getValue("C3").getAttribute("t"))
+                assertEquals("12.50", cells.getValue("C3").textContent)
+                assertEquals("-0.75", cells.getValue("C4").textContent)
+                assertTrue(cells.keys.none { it.endsWith("5") })
+                assertEquals("ID", cells.getValue("A6").textContent)
+                assertEquals("Status", cells.getValue("B6").textContent)
+                assertEquals("inlineStr", cells.getValue("A7").getAttribute("t"))
+                assertEquals("9876543210123456", cells.getValue("A7").textContent)
+                assertEquals("'=10+2", cells.getValue("B7").textContent)
+                assertEquals(0, sheet.getElementsByTagNameNS("*", "f").length)
+            }
+            androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("officeFixtureRun")?.let { run ->
+                require(run.matches(Regex("[a-zA-Z0-9_-]+")))
+                val dir = File(context.getExternalFilesDir(null), "office-fixtures/$run").apply { mkdirs() }
+                input.copyTo(File(dir, "regions.pdf"))
+                output.copyTo(File(dir, "regions.xlsx"))
+            }
+            Unit
+        } finally { input.delete(); output.delete() }
+    }
+
+    @Test
+    fun imageOnlySheetDoesNotPublishAnEmptyWorkbook() = runBlocking {
+        val input = File.createTempFile("scanonly", ".pdf", context.cacheDir)
+        val output = File.createTempFile("scanonly", ".xlsx", context.cacheDir)
+        try {
+            PDDocument().use { pdf ->
+                val page = PDPage().also(pdf::addPage)
+                val image = Bitmap.createBitmap(20, 20, Bitmap.Config.ARGB_8888)
+                image.eraseColor(Color.BLUE)
+                try {
+                    PDPageContentStream(pdf, page).use {
+                        it.drawImage(LosslessFactory.createFromImage(pdf, image), 0f, 0f, 612f, 792f)
+                    }
+                } finally { image.recycle() }
+                pdf.save(input)
+            }
+            val source = input.readBytes()
+            assertTrue(OfficeExportEngine.exportToExcel(context, Uri.fromFile(input), Uri.fromFile(output)).isFailure)
+            assertArrayEquals(source, input.readBytes())
+            assertEquals(0L, output.length())
+        } finally { input.delete(); output.delete() }
     }
 
     private fun readOpenXml(zip: ZipFile, name: String): org.w3c.dom.Document {

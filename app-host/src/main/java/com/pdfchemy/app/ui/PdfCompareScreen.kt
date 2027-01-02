@@ -346,7 +346,7 @@ fun PdfCompareScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Column(Modifier.weight(1f)) {
                             Text(
                                 stringResource(R.string.compare_results_title),
                                 style = MaterialTheme.typography.labelLarge,
@@ -384,6 +384,14 @@ fun PdfCompareScreen(
                             }
                         }
                     }
+                }
+
+                Text(stringResource(R.string.compare_scope), style = MaterialTheme.typography.bodySmall)
+                if (currentDiff?.geometryChanged == true) {
+                    Text(stringResource(R.string.compare_geometry_changed), fontWeight = FontWeight.Bold)
+                }
+                if (currentDiff?.reordered == true) {
+                    Text(stringResource(R.string.compare_order_changed), fontWeight = FontWeight.Bold)
                 }
 
                 // Comparison Content View

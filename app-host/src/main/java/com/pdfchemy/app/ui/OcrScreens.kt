@@ -8,6 +8,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -54,6 +55,7 @@ fun OcrPdfScreen(viewModel: MainViewModel, onBack: () -> Unit) {
 
     val continuityUri by viewModel.continuityDocumentUri.collectAsState()
     var selectedPdfUri by remember { mutableStateOf<Uri?>(continuityUri) }
+    var includeMixed by rememberSaveable { mutableStateOf(false) }
     var pageRange by rememberSaveable { mutableStateOf("") }
     var renderScale by rememberSaveable { mutableFloatStateOf(OcrOptions.DEFAULT_RENDER_SCALE) }
     val operationState by viewModel.uiState.collectAsState()
@@ -72,7 +74,7 @@ fun OcrPdfScreen(viewModel: MainViewModel, onBack: () -> Unit) {
                 context = context,
                 sourceUri = selectedPdfUri!!,
                 destUri = destUri,
-                options = OcrOptions(OcrLanguagePreference.get(context).model, pageRange, renderScale),
+                options = OcrOptions(OcrLanguagePreference.get(context).model, pageRange, renderScale, includeMixed),
             ) { success ->
                 if (success) {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -226,6 +228,15 @@ fun OcrPdfScreen(viewModel: MainViewModel, onBack: () -> Unit) {
                         modifier = Modifier.fillMaxWidth()
                     )
 
+                    Row(
+                        Modifier.fillMaxWidth().toggleable(includeMixed, role = androidx.compose.ui.semantics.Role.Switch) {
+                            includeMixed = it
+                        },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(stringResource(R.string.ocr_include_mixed), Modifier.weight(1f))
+                        Switch(checked = includeMixed, onCheckedChange = null)
+                    }
                     Text(stringResource(R.string.ocr_quality_label), style = MaterialTheme.typography.labelLarge)
                     SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                         OcrOptions.ALLOWED_RENDER_SCALES.sorted().forEachIndexed { index, scale ->
@@ -234,7 +245,7 @@ fun OcrPdfScreen(viewModel: MainViewModel, onBack: () -> Unit) {
                                 onClick = { renderScale = scale },
                                 shape = SegmentedButtonDefaults.itemShape(index = index, count = OcrOptions.ALLOWED_RENDER_SCALES.size)
                             ) {
-                                Text("${scale}×")
+                                Text("\u2264${scale}×")
                             }
                         }
                     }
@@ -255,7 +266,7 @@ fun OcrPdfScreen(viewModel: MainViewModel, onBack: () -> Unit) {
                                 Text(stringResource(R.string.badge_offline_text_layer), fontWeight = FontWeight.Bold)
                             }
                             Text(
-                                stringResource(R.string.ocr_info_body),
+                                stringResource(if (includeMixed) R.string.ocr_mixed_body else R.string.ocr_info_body),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

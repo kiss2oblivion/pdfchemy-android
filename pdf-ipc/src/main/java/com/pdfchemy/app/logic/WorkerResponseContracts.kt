@@ -16,6 +16,24 @@ data class StandardOutputContract(
     val count: Int = 1
 ) : OperationContract
 
+/** Per source page. A gained a search layer, E retained existing text,
+ * N had no recognized words, S was outside the requested range.
+ * A worker failure rejects the entire output before destination publication. */
+data class OcrOutputContract(val pageResults: String) : OperationContract {
+    val success = true
+    val recognized = pageResults.count { it == 'A' }
+    val existing = pageResults.count { it == 'E' }
+    val noText = pageResults.count { it == 'N' }
+    val skipped = pageResults.count { it == 'S' }
+
+    fun verifySelection(options: com.pdfchemy.app.jail.OcrOptions) {
+        val requested = options.selectedPages(pageResults.length)
+        require(pageResults.indices.filter { pageResults[it] != 'S' } == requested) {
+            "OCR result does not match the requested pages"
+        }
+    }
+}
+
 /**
  * Table extraction contract for TABLE_EXTRACT.
  * Distinguishes output file count from table row count, and reports whether extraction was empty.
@@ -69,6 +87,17 @@ data class SanitizeAuditContract(
     val isEncrypted: Boolean,
     val parseFailed: Boolean
 ) : OperationContract
+
+/** Only a clean audit can carry navigation. A large outline stays on the FD path. */
+data class ReaderInspectionContract(
+    val audit: SanitizeAuditContract,
+    val navigation: ReflowDocumentContract?
+) : OperationContract {
+    companion object {
+        // Leave ample room for the UTF-16 Binder envelope and concurrent transactions.
+        const val MAX_INLINE_CHARS = 128 * 1024
+    }
+}
 
 /**
  * Sanitizer clean contract for SANITIZE_CLEAN.
@@ -195,7 +224,7 @@ data class SearchRedactContract(
  */
 data class PlanSplitBlankContract(
     val success: Boolean,
-    val groups: List<List<String>>
+    val groups: List<List<Int>>
 ) : OperationContract
 
 /**
@@ -203,7 +232,7 @@ data class PlanSplitBlankContract(
  */
 data class PlanSplitBookmarksContract(
     val success: Boolean,
-    val groups: List<List<String>>
+    val groups: List<List<Int>>
 ) : OperationContract
 
 /**
@@ -242,7 +271,8 @@ data class RepairApplyContract(
     val recoveredPages: Int,
     val headerRestored: Boolean,
     val eofRestored: Boolean,
-    val rebuildVerified: Boolean
+    val rebuildVerified: Boolean,
+    val pageChecks: String
 ) : OperationContract
 
 /**
@@ -291,6 +321,29 @@ data class ImageBoundsContract(
 data class ImageListContract(
     val images: List<EmbeddedImageInfo>
 ) : OperationContract
+
+/** Coordinates are PDF user-space units before page rotation. */
+data class CompareBox(val left: Double, val bottom: Double, val right: Double, val top: Double)
+
+data class CompareGeometry(
+    val media: CompareBox,
+    val crop: CompareBox,
+    val rotation: Int,
+    val userUnit: Double
+)
+
+/** Isolated metadata for a single legacy Reader tile, without extracting any text. */
+data class ReaderCropContract(
+    val index: Int, val crop: com.pdfchemy.app.security.DisplayCrop, val correctRaw: Boolean
+) : OperationContract
+
+data class ComparePagesContract(
+    val firstPage: Int,
+    val pages: List<String>,
+    val geometry: List<CompareGeometry>
+) : OperationContract {
+    companion object { const val MAX_PAGES = 32 }
+}
 
 /**
  * Extracted text pages contract for TEXT_PAGES.

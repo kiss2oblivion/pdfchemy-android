@@ -9,7 +9,6 @@ import com.pdfchemy.app.sandbox.JailNativeRendererCoordinator
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import android.graphics.BitmapFactory
 import com.pdfchemy.app.security.SecurityLimits
@@ -26,60 +25,12 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 object OfficeExportEngineWorker {
-    private data class WordImage(
-        val name: String,
-        val bytes: ByteArray,
-        val width: Int,
-        val height: Int
-    )
-    private class WordImageCollector {
-        private val identities = java.util.IdentityHashMap<com.tom_roush.pdfbox.cos.COSBase, WordImage>()
-        private var totalBytes = 0L
-
-        fun collect(page: com.tom_roush.pdfbox.pdmodel.PDPage): List<WordImage> {
-            val images = mutableListOf<WordImage>()
-            val forms = java.util.IdentityHashMap<com.tom_roush.pdfbox.cos.COSBase, Boolean>()
-            fun visit(resources: com.tom_roush.pdfbox.pdmodel.PDResources?, depth: Int) {
-                if (resources == null) return
-                require(depth <= 32) { "PDF form nesting quota exceeded" }
-                for (name in resources.xObjectNames) {
-                    when (val xObject = resources.getXObject(name)) {
-                        is com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject -> {
-                            val existing = identities[xObject.cosObject]
-                            if (existing != null) {
-                                images.add(existing)
-                                continue
-                            }
-                            SecurityLimits.enforceItemCount(identities.size + 1, SecurityLimits.MAX_OUTPUT_FILES, "Word images")
-                            val bitmap = SafePdfImage.decode(xObject)
-                            val image = try {
-                                val png = bitmap.hasAlpha()
-                                val output = java.io.ByteArrayOutputStream()
-                                check(bitmap.compress(if (png) android.graphics.Bitmap.CompressFormat.PNG else android.graphics.Bitmap.CompressFormat.JPEG,
-                                    92, com.pdfchemy.app.security.BoundedOutputStream(output, 16L * 1024 * 1024))) {
-                                    "Could not encode Word image"
-                                }
-                                WordImage("image_${identities.size + 1}.${if (png) "png" else "jpg"}",
-                                    output.toByteArray(), bitmap.width, bitmap.height)
-                            } finally {
-                                bitmap.recycle()
-                            }
-                            totalBytes += image.bytes.size
-                            require(totalBytes <= 64L * 1024 * 1024) { "Word image quota exceeded" }
-                            identities[xObject.cosObject] = image
-                            images.add(image)
-                        }
-                        is com.tom_roush.pdfbox.pdmodel.graphics.form.PDFormXObject ->
-                            if (forms.put(xObject.cosObject, true) == null) visit(xObject.resources, depth + 1)
-                    }
-                }
-            }
-            visit(page.resources, 0)
-            return images
-        }
-    }
-
-    fun exportToWord(context: Context, sourceFd: ParcelFileDescriptor, targetFd: ParcelFileDescriptor): String {
+    suspend fun exportToWord(
+        context: Context,
+        sourceFd: ParcelFileDescriptor,
+        targetFd: ParcelFileDescriptor,
+        paramsJson: String = "{}"
+    ): String {
         return try {
             var doc: PDDocument? = null
             var totalParagraphs = 0
@@ -91,12 +42,45 @@ object OfficeExportEngineWorker {
                 
                 pageCount = doc!!.numberOfPages
                 val document = checkNotNull(doc)
-                val pages = PdfOfficeText.extract(document)
-                val collector = WordImageCollector()
-                val images = document.pages.map(collector::collect)
-
-                FileOutputStream(targetFd.fileDescriptor).use { out ->
-                    totalParagraphs = writeDocxArchive(out, pages, images)
+                require(pageCount in 1..SecurityLimits.MAX_OUTPUT_FILES) { "Office page count limit exceeded" }
+                val job = currentCoroutineContext()
+                val checkActive: () -> Unit = { job.ensureActive() }
+                VisibleRegions(sourceFd, checkActive).use { regions ->
+                    val params = JSONObject(paramsJson)
+                    val display = if (params.has("pageImages")) {
+                        params.get("pageImages") as? Boolean ?: error("Invalid Word page mode")
+                    } else false
+                    val collector = VisiblePageCollector(regions, checkActive, retainVectors = !display)
+                    val geometry = document.pages.map { OfficePageGeometry.read(it) }
+                    val content = if (display) {
+                        // Retain the same operator, form, optional-content and decode admission as editable export.
+                        document.pages.mapIndexed { index, page ->
+                            collector.collect(index, page)
+                            val size = geometry[index]
+                            OfficePageContent(index, size, PdfOfficeText.Page(size.width, size.height, emptyList()),
+                                collector.displayPage(index, size), OfficePageContent.Source.DISPLAY)
+                        }
+                    } else {
+                        val graphics = document.pages.mapIndexed(collector::collect).toMutableList()
+                        graphics.forEach(WordGraphics::requireReadableText)
+                        val native = PdfOfficeText.extract(document, forWord = true, captureInk = true)
+                        val pages = native.toMutableList()
+                        if (params.optBoolean("recognizeScans", true)) {
+                            val language = com.pdfchemy.app.logic.OcrLanguage.requireModel(params.optString("language", "eng"))
+                            WordScanText.recognize(context, sourceFd, language, pages, graphics, collector)
+                        }
+                        val bodySize = PdfOfficeText.bodySize(pages)
+                        pages.mapIndexed { index, page ->
+                            val source = if (native[index] === page) OfficePageContent.Source.NATIVE else OfficePageContent.Source.OCR
+                            val artwork = collector.withArtwork(index, geometry[index], page, graphics[index], bodySize)
+                            OfficePageContent(index, geometry[index], page, artwork, source)
+                        }
+                    }
+                    checkActive()
+                    FileOutputStream(targetFd.fileDescriptor).use { out ->
+                        totalParagraphs = writeDocxArchive(out, content, checkActive)
+                        if (display) require(totalParagraphs == pageCount) { "Incomplete Word page images" }
+                    }
                 }
             } finally {
                 try { doc?.close() } catch (_: Exception) {}
@@ -109,12 +93,14 @@ object OfficeExportEngineWorker {
             obj.put("outputSizeBytes", outSize)
             obj.put("itemsExtracted", totalParagraphs)
             obj.toString()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             JSONObject().put("error", e.message).toString()
         }
     }
 
-    fun exportToExcel(context: Context, sourceFd: ParcelFileDescriptor, targetFd: ParcelFileDescriptor): String {
+    suspend fun exportToExcel(context: Context, sourceFd: ParcelFileDescriptor, targetFd: ParcelFileDescriptor): String {
         return try {
             var doc: PDDocument? = null
             var totalCells = 0
@@ -127,12 +113,25 @@ object OfficeExportEngineWorker {
                 pageCount = doc!!.numberOfPages
                 require(pageCount in 1..SecurityLimits.MAX_OUTPUT_FILES) { "Excel page count limit exceeded" }
                 val document = checkNotNull(doc)
-                val pages = (1..pageCount).asSequence().map { page ->
-                    val cells = PdfTableExtractorWorker.extractPageCells(document, page)
-                    PdfSpreadsheetRows.align(cells)
-                }
-                FileOutputStream(targetFd.fileDescriptor).use { out ->
-                    totalCells = writeXlsxArchive(out, pageCount, pages)
+                val coroutine = currentCoroutineContext()
+                val checkActive: () -> Unit = { coroutine.ensureActive() }
+                VisibleRegions(sourceFd, checkActive).use { regions ->
+                    val collector = VisiblePageCollector(regions, checkActive)
+                    val content = document.pages.mapIndexed { index, page ->
+                        OfficePageGeometry.read(page) to collector.collect(index, page).also(WordGraphics::requireReadableText)
+                    }
+                    val text = PdfOfficeText.extract(document, forWord = true)
+                    val bodySize = PdfOfficeText.bodySize(text)
+                    val sheets = text.asSequence().mapIndexed { index, page ->
+                        checkActive()
+                        val (geometry, graphics) = content[index]
+                        val item = OfficePageContent(index, geometry, page, graphics, OfficePageContent.Source.NATIVE)
+                        OfficeSheet.from(item, bodySize, checkActive)
+                    }
+                    FileOutputStream(targetFd.fileDescriptor).use { out ->
+                        totalCells = writeXlsxArchive(out, pageCount, sheets, checkActive)
+                        require(totalCells > 0) { "No table text detected. Run OCR before exporting to Excel." }
+                    }
                 }
             } finally {
                 try { doc?.close() } catch (_: Exception) {}
@@ -145,6 +144,8 @@ object OfficeExportEngineWorker {
             obj.put("outputSizeBytes", outSize)
             obj.put("itemsExtracted", totalCells)
             obj.toString()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             JSONObject().put("error", e.message).toString()
         }
@@ -153,48 +154,81 @@ object OfficeExportEngineWorker {
     private data class PresentationPage(
         val width: Double,
         val height: Double,
-        val lines: List<PdfOfficeText.Line> = emptyList()
+        val lines: List<PdfOfficeText.Line> = emptyList(),
+        val drawings: List<WordDrawing> = emptyList()
     )
 
-    fun exportToPowerPoint(
+    private fun presentationPage(item: OfficePageContent, includeGraphics: Boolean): PresentationPage {
+        val width = item.geometry.width.toDouble()
+        val height = item.geometry.height.toDouble()
+        val page = PresentationPage(width, height)
+        val lines = item.text.lines
+        val graphics = item.graphics
+        if (lines.isEmpty() || graphics.uncertainText || item.geometry.rotation != 0) return page
+        if (!includeGraphics) return page.copy(lines = lines)
+        if (graphics.composite || lines.size.toLong() * graphics.images.size > 250_000L) return page
+        // A composited image contains every mark on top. Never overlay a second copy of that text.
+        for (drawing in graphics.images) {
+            val b = drawing.bounds
+            if (lines.any { it.left < b.right && it.right > b.left &&
+                    it.baseline - it.points * 1.3f < b.bottom && it.baseline + it.points * .5f > b.top }) return page
+        }
+        // Resolve lazy pixels while the verified input and its isolated renderer are still leased.
+        graphics.images.forEach { it.media }
+        return page.copy(lines = lines, drawings = graphics.images)
+    }
+
+    suspend fun exportToPowerPoint(
         context: Context,
         sourceFd: ParcelFileDescriptor,
         targetFd: ParcelFileDescriptor,
         rendererBinder: android.os.IBinder? = null,
-        editableText: Boolean = false
+        editableText: Boolean = false,
+        includeGraphics: Boolean = false
     ): String {
         return try {
             checkNotNull(rendererBinder) { "PowerPoint export requires the isolated renderer" }
+            require(!includeGraphics || editableText) { "Invalid presentation mode" }
+            val coroutine = currentCoroutineContext()
+            val checkActive: () -> Unit = { coroutine.ensureActive() }
             val pages = FileInputStream(sourceFd.fileDescriptor).use { input ->
                 PDDocument.load(input, com.pdfchemy.app.jail.JailMemory.settings()).use { document ->
                     require(document.numberOfPages in 1..SecurityLimits.MAX_PAGE_COUNT) { "No readable pages or page quota exceeded" }
-                    val editablePages = if (editableText) PdfOfficeText.extract(document) else emptyList()
-                    document.pages.mapIndexed { index, page ->
-                        val box = page.cropBox
-                        val rotation = ((page.rotation % 360) + 360) % 360
-                        require(rotation in listOf(0, 90, 180, 270)) { "Invalid page rotation" }
-                        val width = box.width.toDouble(); val height = box.height.toDouble()
-                        require(width.isFinite() && height.isFinite() && width > 0 && height > 0) { "Invalid page dimensions" }
-                        val lines = editablePages.getOrNull(index)?.lines.orEmpty().filter {
-                            it.left.isFinite() && it.baseline.isFinite() && it.right.isFinite()
+                    if (!editableText) {
+                        val annotations = OfficeAnnotationCheck(checkActive)
+                        document.pages.map { page ->
+                            checkActive()
+                            annotations.inspect(page)
+                            val size = OfficePageGeometry.read(page)
+                            PresentationPage(size.width.toDouble(), size.height.toDouble())
                         }
-                        if (rotation == 90 || rotation == 270) PresentationPage(height, width, lines)
-                        else PresentationPage(width, height, lines)
+                    } else VisibleRegions(sourceFd, checkActive).use { regions ->
+                        require(document.numberOfPages <= SecurityLimits.MAX_OUTPUT_FILES)
+                        val collector = VisiblePageCollector(regions, checkActive)
+                        val artwork = document.pages.mapIndexed(collector::collect)
+                        val text = PdfOfficeText.extract(document, forWord = includeGraphics)
+                        document.pages.mapIndexed { index, page ->
+                            checkActive()
+                            val geometry = OfficePageGeometry.read(page)
+                            val item = OfficePageContent(index, geometry, text[index], artwork[index], OfficePageContent.Source.NATIVE)
+                            presentationPage(item, includeGraphics)
+                        }
                     }
                 }
             }
-            runBlocking {
-                val count = JailNativeRendererCoordinator.getPageCount(sourceFd, rendererBinder)
-                check(count == pages.size) { "Renderer page count does not match the PDF" }
-                FileOutputStream(targetFd.fileDescriptor).use { output ->
-                    writePptxArchive(output, pages) { index, page, zip, budget ->
-                        streamPresentationImage(sourceFd, index, page, zip, budget, rendererBinder)
-                    }
+            require(11L + pages.size * 3L <= SecurityLimits.MAX_ARCHIVE_FILE_COUNT) { "Presentation archive limit exceeded" }
+            val count = JailNativeRendererCoordinator.getPageCount(sourceFd, rendererBinder)
+            check(count == pages.size) { "Renderer page count does not match the PDF" }
+            FileOutputStream(targetFd.fileDescriptor).use { output ->
+                writePptxArchive(output, pages) { index, page, zip, budget ->
+                    streamPresentationImage(sourceFd, index, page, zip, budget, rendererBinder)
                 }
             }
             JSONObject().put("success", true).put("pageCount", pages.size)
                 .put("outputSizeBytes", com.pdfchemy.app.jail.JailScratch.outputSize(targetFd.fileDescriptor))
                 .put("itemsExtracted", pages.size).toString()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
             JSONObject().put("error", error.message ?: "PowerPoint export failed").toString()
         }
@@ -285,14 +319,21 @@ object OfficeExportEngineWorker {
 
     private fun writeDocxArchive(
         outputStream: OutputStream,
-        pages: List<PdfOfficeText.Page>,
-        pageImages: List<List<WordImage>>
+        content: List<OfficePageContent>,
+        checkActive: () -> Unit
     ): Int {
         val zip = ZipOutputStream(outputStream)
-        val media = pageImages.flatten().distinctBy(WordImage::name)
+        val media = content.flatMap { it.graphics.images }.map { it.media }.distinctBy { it.name }
+        val running = WordRunningText.detect(content, checkActive)
+        val numbering = if (WordNumbering.possible(content)) WordNumbering() else null
+        require(5 + media.size + running.parts.size + (if (numbering == null) 0 else 1) <= SecurityLimits.MAX_ARCHIVE_FILE_COUNT) {
+            "Too many Word package parts"
+        }
+        val numberType = if (numbering == null) "" else
+            """<Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>"""
+        val numberRelationship = if (numbering == null) "" else
+            """<Relationship Id="rIdNumbering" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>"""
         val relationshipIds = media.mapIndexed { index, image -> image.name to "rIdImage${index + 1}" }.toMap()
-        var drawingId = 0
-        var totalParagraphs = 0
 
         // 1. [Content_Types].xml
         zip.putNextEntry(ZipEntry("[Content_Types].xml"))
@@ -303,6 +344,9 @@ object OfficeExportEngineWorker {
     <Default Extension="png" ContentType="image/png"/>
     <Default Extension="jpg" ContentType="image/jpeg"/>
     <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+    $numberType${running.parts.joinToString("") {
+        """<Override PartName="/word/${it.path}" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.${it.kind}+xml"/>"""
+    }}
     <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
 </Types>"""
         zip.write(contentTypesXml.toByteArray(StandardCharsets.UTF_8))
@@ -326,6 +370,9 @@ object OfficeExportEngineWorker {
         val docRelsXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
     <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+    $numberRelationship${running.parts.joinToString("") {
+        """<Relationship Id="${it.id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${it.kind}" Target="${it.path}"/>"""
+    }}
     $imageRelationships
 </Relationships>"""
         zip.write(docRelsXml.toByteArray(StandardCharsets.UTF_8))
@@ -350,6 +397,14 @@ object OfficeExportEngineWorker {
         <w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>
         <w:pPr><w:keepNext/><w:outlineLvl w:val="0"/></w:pPr>
     </w:style>
+    <w:style w:type="paragraph" w:styleId="Heading2">
+        <w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>
+        <w:pPr><w:keepNext/><w:outlineLvl w:val="1"/></w:pPr>
+    </w:style>
+    <w:style w:type="paragraph" w:styleId="Heading3">
+        <w:name w:val="heading 3"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>
+        <w:pPr><w:keepNext/><w:outlineLvl w:val="2"/></w:pPr>
+    </w:style>
 </w:styles>"""
         zip.write(stylesXml.toByteArray(StandardCharsets.UTF_8))
         zip.closeEntry()
@@ -365,66 +420,28 @@ object OfficeExportEngineWorker {
         val writer = OutputStreamWriter(zip, StandardCharsets.UTF_8)
         writer.write("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>""")
-        val bodySize = PdfOfficeText.bodySize(pages)
-        for ((index, page) in pages.withIndex()) {
-            val paragraphs = PdfOfficeText.paragraphs(page, bodySize)
-            val hasNextPage = index < pages.lastIndex
-            val images = pageImages[index]
-            for ((paragraphIndex, paragraph) in paragraphs.withIndex()) {
-                totalParagraphs++
-                writer.write("<w:p>")
-                val endsSection = hasNextPage && images.isEmpty() && paragraphIndex == paragraphs.lastIndex
-                if (paragraph.heading || endsSection) {
-                    writer.write("<w:pPr>")
-                    if (paragraph.heading) writer.write("""<w:pStyle w:val="Heading1"/>""")
-                    if (endsSection) writer.write(wordSection(page))
-                    writer.write("</w:pPr>")
-                }
-                for (run in paragraph.runs) {
-                    val style = run.style
-                    writer.write("<w:r><w:rPr>")
-                    if (style.bold) writer.write("<w:b/>")
-                    if (style.italic) writer.write("<w:i/>")
-                    writer.write("""<w:sz w:val="${style.size}"/><w:szCs w:val="${style.size}"/></w:rPr>""")
-                    writer.write("""<w:t xml:space="preserve">${escapeXml(run.text)}</w:t></w:r>""")
-                }
-                writer.write("</w:p>")
-            }
-            for (image in images) {
-                totalParagraphs++
-                val marginPoints = minOf(72f, minOf(page.width, page.height) / 10f)
-                val availableWidth = (page.width - marginPoints * 2).coerceAtLeast(1f)
-                val availableHeight = (page.height - marginPoints * 2).coerceAtLeast(1f)
-                val scale = minOf(1f, availableWidth / image.width.toFloat(), availableHeight / image.height.toFloat())
-                val width = (image.width * scale * 12700).roundToLong().coerceAtLeast(1)
-                val height = (image.height * scale * 12700).roundToLong().coerceAtLeast(1)
-                val id = ++drawingId
-                val relationship = relationshipIds.getValue(image.name)
-                writer.write("""<w:p><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="$width" cy="$height"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:docPr id="$id" name="PDF image $id"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="0" name="${escapeXml(image.name)}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="$relationship"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="$width" cy="$height"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>""")
-            }
-            if (hasNextPage && (paragraphs.isEmpty() || images.isNotEmpty())) {
-                writer.write("<w:p><w:pPr>${wordSection(page)}</w:pPr></w:p>")
-            }
-        }
-        writer.write(wordSection(pages.last()))
+        val body = WordBodyWriter(writer, relationshipIds, ::escapeXml, numbering)
+        val totalParagraphs = body.write(content, running, checkActive)
         writer.write("</w:body></w:document>")
         writer.flush()
         zip.closeEntry()
 
+        for (part in running.parts) {
+            checkActive()
+            zip.putNextEntry(ZipEntry("word/${part.path}"))
+            body.writeRunningText(part, content.first(), running)
+            writer.flush()
+            zip.closeEntry()
+        }
+        if (numbering != null) {
+            checkActive()
+            zip.putNextEntry(ZipEntry("word/numbering.xml"))
+            numbering.write(writer)
+            writer.flush()
+            zip.closeEntry()
+        }
         zip.finish()
         return totalParagraphs
-    }
-
-    private fun wordSection(page: PdfOfficeText.Page): String {
-        // Word's maximum page dimension is 22 inches. Smaller PDF pages retain their paper size.
-        val width = (page.width.takeIf { it.isFinite() && it > 0f } ?: 612f) * 20
-        val height = (page.height.takeIf { it.isFinite() && it > 0f } ?: 792f) * 20
-        val scale = minOf(1f, 31680f / maxOf(width, height))
-        val pageWidth = (width * scale).toInt().coerceAtLeast(144)
-        val pageHeight = (height * scale).toInt().coerceAtLeast(144)
-        val margin = minOf(720, minOf(pageWidth, pageHeight) / 6)
-        val orientation = if (pageWidth > pageHeight) "landscape" else "portrait"
-        return """<w:sectPr><w:type w:val="nextPage"/><w:pgSz w:w="$pageWidth" w:h="$pageHeight" w:orient="$orientation"/><w:pgMar w:top="$margin" w:right="$margin" w:bottom="$margin" w:left="$margin" w:header="0" w:footer="0" w:gutter="0"/></w:sectPr>"""
     }
 
     // =========================================================================
@@ -434,7 +451,8 @@ object OfficeExportEngineWorker {
     private fun writeXlsxArchive(
         outputStream: OutputStream,
         pageCount: Int,
-        pagesRows: Sequence<List<List<String>>>
+        pagesRows: Sequence<OfficeSheet>,
+        checkActive: () -> Unit
     ): Int {
         val zip = ZipOutputStream(outputStream)
         val pageNumbers = 1..pageCount
@@ -531,7 +549,8 @@ object OfficeExportEngineWorker {
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>""")
 
             var rowIndex = 1
-            for (row in pageRows) {
+            for (row in pageRows.rows) {
+                if (rowIndex % 128 == 1) checkActive()
                 require(rowIndex <= 1_048_576 && row.size <= 16_384) { "Excel row or column limit exceeded" }
                 sheet.write("<row r=\"$rowIndex\">")
                 for ((column, value) in row.withIndex()) {
@@ -553,7 +572,17 @@ object OfficeExportEngineWorker {
                 sheet.write("</row>")
                 rowIndex++
             }
-            sheet.write("</sheetData></worksheet>")
+            sheet.write("</sheetData>")
+            if (pageRows.merges.isNotEmpty()) {
+                sheet.write("""<mergeCells count="${pageRows.merges.size}">""")
+                for (span in pageRows.merges) {
+                    val first = getColumnLetter(span.left) + (span.top + 1)
+                    val last = getColumnLetter(span.right) + (span.bottom + 1)
+                    sheet.write("""<mergeCell ref="$first:$last"/>""")
+                }
+                sheet.write("</mergeCells>")
+            }
+            sheet.write("</worksheet>")
             sheet.flush()
             zip.closeEntry()
         }
@@ -594,7 +623,7 @@ object OfficeExportEngineWorker {
         fun rels(name: String, body: String) = xml(name, """<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">$body</Relationships>""")
         val group = """<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>"""
         val types = buildString {
-            append("""<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="jpeg" ContentType="image/jpeg"/>""")
+            append("""<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="jpeg" ContentType="image/jpeg"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpg" ContentType="image/jpeg"/>""")
             for ((name, type) in listOf("presentation.xml" to "presentation.main", "slideMasters/slideMaster1.xml" to "slideMaster", "slideLayouts/slideLayout1.xml" to "slideLayout")) {
                 append("""<Override PartName="/ppt/$name" ContentType="application/vnd.openxmlformats-officedocument.presentationml.$type+xml"/>""")
             }
@@ -619,6 +648,9 @@ object OfficeExportEngineWorker {
         val fonts = """<a:latin typeface="Arial"/><a:ea typeface=""/><a:cs typeface=""/>"""
         xml("ppt/theme/theme1.xml", """<a:theme xmlns:a="$a" name="PDF pages"><a:themeElements><a:clrScheme name="PDF pages">$colors</a:clrScheme><a:fontScheme name="PDF pages"><a:majorFont>$fonts</a:majorFont><a:minorFont>$fonts</a:minorFont></a:fontScheme><a:fmtScheme name="PDF pages"><a:fillStyleLst>${solid.repeat(3)}</a:fillStyleLst><a:lnStyleLst>${("<a:ln w=\"9525\">" + solid + "<a:prstDash val=\"solid\"/></a:ln>").repeat(3)}</a:lnStyleLst><a:effectStyleLst>${"<a:effectStyle><a:effectLst/></a:effectStyle>".repeat(3)}</a:effectStyleLst><a:bgFillStyleLst>${solid.repeat(3)}</a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>""")
         var imageBytes = 0L
+        val stored = mutableSetOf<String>()
+        fun picture(id: Int, name: String, rid: String, x: Long, y: Long, w: Long, h: Long) =
+            """<p:pic><p:nvPicPr><p:cNvPr id="$id" name="$name"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="$rid"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="$x" y="$y"/><a:ext cx="$w" cy="$h"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"""
         for ((index, page) in pages.withIndex()) {
             currentCoroutineContext().ensureActive()
             val number = index + 1
@@ -634,19 +666,42 @@ object OfficeExportEngineWorker {
                 zip.closeEntry()
                 val imageRel = rel("rIdImage", "image", "../media/image$number.jpeg")
                 rels("ppt/slides/_rels/slide$number.xml.rels", imageRel + layout)
-                """<p:pic><p:nvPicPr><p:cNvPr id="2" name="PDF page $number"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rIdImage"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="$x" y="$y"/><a:ext cx="$width" cy="$height"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"""
+                picture(2, "PDF page $number", "rIdImage", x, y, width, height)
             } else {
-                rels("ppt/slides/_rels/slide$number.xml.rels", layout)
-                null
+                val relationships = StringBuilder(layout)
+                val pictures = StringBuilder()
+                for ((i, drawing) in page.drawings.withIndex()) {
+                    currentCoroutineContext().ensureActive()
+                    val media = drawing.media
+                    val path = "media/${media.name}"
+                    if (stored.add(path)) {
+                        imageBytes += media.bytes.size
+                        require(imageBytes <= SecurityLimits.MAX_OUTPUT_BYTES)
+                        require(11L + pages.size * 3L + stored.size <= SecurityLimits.MAX_ARCHIVE_FILE_COUNT)
+                        zip.putNextEntry(ZipEntry("ppt/$path"))
+                        zip.write(media.bytes)
+                        zip.closeEntry()
+                    }
+                    val rid = "rIdPic$i"
+                    relationships.append(rel(rid, "image", "../$path"))
+                    val box = drawing.bounds
+                    val left = (box.left * scale).roundToLong().coerceIn(0L, width - 1)
+                    val top = (box.top * scale).roundToLong().coerceIn(0L, height - 1)
+                    val w = (box.width() * scale).roundToLong().coerceIn(1L, width - left)
+                    val h = (box.height() * scale).roundToLong().coerceIn(1L, height - top)
+                    pictures.append(picture(i + 2, "Image ${i + 1}", rid, x + left, y + top, w, h))
+                }
+                rels("ppt/slides/_rels/slide$number.xml.rels", relationships.toString())
+                pictures.toString()
             }
             zip.putNextEntry(ZipEntry("ppt/slides/slide$number.xml"))
             val writer = OutputStreamWriter(zip, StandardCharsets.UTF_8)
             writer.write("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <p:sld xmlns:a="$a" xmlns:r="$r" xmlns:p="$p"><p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></p:bgPr></p:bg><p:spTree>$group""")
-            if (imageShape != null) writer.write(imageShape)
+            writer.write(imageShape)
             for ((lineIndex, line) in page.lines.withIndex()) {
                 currentCoroutineContext().ensureActive()
-                writeSlideTextBox(writer, line, lineIndex + 2, scale, x, y, width, height)
+                writeSlideTextBox(writer, line, lineIndex + 2 + page.drawings.size, scale, x, y, width, height)
             }
             writer.write("</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>")
             writer.flush()

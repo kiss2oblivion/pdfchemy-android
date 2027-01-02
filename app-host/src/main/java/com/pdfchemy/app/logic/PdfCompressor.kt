@@ -48,6 +48,7 @@ object PdfCompressor {
             val tempFile1 = java.io.File.createTempFile("temp_compress_", ".pdf", cacheDir).also(temporaryFiles::add)
             val tempUri1 = Uri.fromFile(tempFile1)
 
+            require(targetMb == null || (targetMb.isFinite() && targetMb > 0f)) { "Invalid size target" }
             val pass1Result = compressSinglePass(context, stagedPdf.uri, tempUri1, quality, useGrayscale, useLossless, stripMetadata)
             if (pass1Result.isFailure) {
                 tempFile1.delete()
@@ -60,7 +61,7 @@ object PdfCompressor {
             var bestTempFile = tempFile1
             var bestReport = report1
 
-            if (targetMb != null) {
+            if (targetMb != null && !useLossless) {
                 val targetBytes = (targetMb * 1024 * 1024).toLong()
                 if (size1 > targetBytes && quality > 0.10f) {
                     val scaleFactor = targetBytes.toFloat() / size1.toFloat()
@@ -105,7 +106,11 @@ object PdfCompressor {
                 transaction.validateAndSnapshot("{\"success\":true}")
                 transaction.commit()
             }
-            Result.success(bestReport.copy(targetMissed = targetMb != null && bestTempFile.length() > (targetMb * 1024 * 1024).toLong()))
+            val achieved = bestTempFile.length()
+            Result.success(bestReport.copy(
+                targetMissed = targetMb != null && achieved > (targetMb * 1024 * 1024).toLong(),
+                achievedBytes = achieved
+            ))
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
@@ -159,7 +164,8 @@ private suspend fun compressSinglePass(
         val originalSize: Long,
         val imagesProcessed: Int,
         val hasSignatures: Boolean,
-        val targetMissed: Boolean = false
+        val targetMissed: Boolean = false,
+        val achievedBytes: Long = -1L
     )
 
     suspend fun analyzePdf(

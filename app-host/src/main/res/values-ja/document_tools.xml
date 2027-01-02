@@ -38,8 +38,11 @@
     <string name="visual_diff_preview_unavailable">プレビューできません。</string>
     <string name="compare_inconclusive_count">画像を比較できないページ数：%1$d</string>
     <string name="banner_office_exporter_desc">端末上で PDF を Word、Excel、PowerPoint に変換します。</string>
-    <string name="info_word_export">見出し、段落、太字、画像、ページサイズを Word（.docx）に取り込みます。複雑なレイアウトや書式は変わる場合があります。</string>
-    <string name="info_excel_export">各ページのセル位置と認識した数値を Excel（.xlsx）の個別シートに出力します。セルの結合や複雑な書式は維持されません。</string>
+    <string name="info_word_export">編集可能なテキスト、簡単な表、画像を Word に書き出します。レイアウトが変わる場合があります。OCR はページ全体のスキャン画像を認識したテキストに置き換えます。画像を残すには OCR をオフにしてください。</string>
+    <string name="info_word_page_images">PDF の各ページを画像として Word に挿入します。テキストや図形は個別に編集できません。大きなページでは細部がぼやける場合があります。</string>
+    <string name="pptx_include_images">画像を含める</string>
+    <string name="info_pptx_hybrid">可能な限り編集できるテキストと個別の画像を保持します。スキャン、回転したページ、ベクター画像、重なったテキストは、ページ全体が 1 枚の画像になる場合があります。</string>
+    <string name="info_excel_export">ページごとにシートを作成します。罫線が明確なら結合セルを保持できる場合があります。列、値、書式を確認してください。</string>
     <string name="info_pptx_export">各ページを PowerPoint（.pptx）のスライドに画像として配置します。文字やオブジェクトは編集できません。</string>
     <string name="pptx_page_images">ページ画像</string>
     <string name="pptx_editable_text">編集可能なテキスト</string>
@@ -80,6 +83,8 @@
     <string name="linearize_header_inconsistent">不整合</string>
     <string name="linearize_header_missing">なし</string>
     <string name="ocr_info_body">選択したページのうち読み取れる文字がないものに透明な文字層を追加します。元の内容を保ち、内蔵のオフラインモデルを使用します。</string>
+    <string name="ocr_include_mixed">混在ページも対象にする</string>
+    <string name="ocr_mixed_body">既存のテキスト領域以外に見える文字を端末で認識します。以前のOCRは保持します。小さい文字や重なる文字は見逃す場合があります。</string>
     <string name="ocr_page_range_label">OCR 対象ページ</string>
     <string name="ocr_page_range_hint">空欄で全ページ。範囲の例 1-3, 5</string>
     <string name="ocr_quality_label">OCR 描画品質</string>
@@ -87,4 +92,6 @@
     <string name="saved_scans_title">保存済みスキャン</string>
     <string name="saved_scans_description">スキャナーで保存した PDF を開く</string>
     <string name="saved_scans_empty">この端末に保存されたスキャンはありません。</string>
+    <string name="scan_rename">名前を変更</string>
+    <string name="scan_confirm_delete">この非公開スキャンを削除しますか？</string>
 </resources>

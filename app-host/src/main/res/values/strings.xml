@@ -115,8 +115,8 @@
 <string name="exact_mb">Exact MB</string>
 <string name="grayscale_conversion">Grayscale Conversion</string>
 <string name="convert_color_images_to_black">Convert color images to black &amp; white</string>
-<string name="lossless_zip_compression">Lossless ZIP Compression</string>
-<string name="skip_jpeg_lossy_compression_no">Skip JPEG lossy compression (no artifacts)</string>
+<string name="lossless_zip_compression">Lossless image compression</string>
+<string name="skip_jpeg_lossy_compression_no">Keep original image samples unless you select grayscale. No JPEG conversion or resizing.</string>
 <string name="strip_author_creator_editor_ta">Strip author, creator &amp; editor tags</string>
 <string name="type_or_paste_text_here">Type or paste text here</string>
 <string name="enter_the_content_of_your_pdf">Enter the content of your PDF…</string>
@@ -199,7 +199,7 @@
 <string name="value_no">No</string>
 <string name="title_compress_pdf">Compress PDF</string>
 <string name="msg_compress_warning_signature">Warning: Compressing may invalidate the digital signature.</string>
-<string name="msg_compress_slightly_larger">The output is slightly larger than the original. This PDF may already be highly optimized.\n\n</string>
+<string name="msg_compress_slightly_larger">The output is larger than the original.\n\n</string>
 <string name="msg_compress_reduced">Reduced by %1$d%% (%2$s saved!)\n\n</string>
 <string name="msg_compress_verdict_no_benefit">No compression benefit</string>
 <string name="msg_compress_verdict_excellent">Excellent compression</string>
@@ -214,12 +214,12 @@
 <string name="msg_compress_auto_optimized">- Auto-Optimized: Yes\n</string>
 <string name="msg_compress_quality_preset">- Quality Preset: %1$d%%\n</string>
 <string name="msg_compress_grayscale">- Grayscale: %1$s\n</string>
-<string name="msg_compress_lossless_zip">- Lossless ZIP: %1$s\n</string>
+<string name="msg_compress_lossless_zip">- Lossless image compression %1$s\n</string>
 <string name="msg_compress_metadata_removed">- Metadata Removed: %1$s</string>
 <string name="msg_compress_enabled">Enabled</string>
 <string name="msg_compress_disabled">Disabled</string>
 <string name="msg_compress_success">Compression finished successfully.\n\n</string>
-<string name="msg_compress_limit_reached">The best possible compression was applied, but the file could not be compressed under %1$s MB without destroying the content.\n\n</string>
+<string name="msg_compress_limit_reached">The saved copy exceeds the %1$s MB target at the tested settings.\n\n</string>
 <string name="title_compress_result">Compression Result</string>
 <string name="title_target_size_unreachable">Target Size Unreachable</string>
 <string name="label_compressed_pdf">Compressed PDF</string>
@@ -489,9 +489,10 @@
 <string name="select_pdf_for_ocr">Select PDF Document</string>
 <string name="ocr_processing_generic">Analyzing and recognizing text…</string>
 <string name="action_create_searchable_pdf">Generate Searchable PDF</string>
-<string name="title_ocr_success">Searchable PDF Created!</string>
-<string name="desc_ocr_success">An invisible text layer has been injected for complete searchability.</string>
+<string name="title_ocr_success">OCR copy saved</string>
+<string name="desc_ocr_success">Added text  %1$d\nExisting text only  %2$d\nNo text detected  %3$d\nOutside selection  %4$d</string>
 <string name="error_ocr_failed">OCR recognition failed.</string>
+<string name="error_ocr_page">OCR stopped on page %1$d. No copy was saved.\nFailed  %2$d\nNot processed  %3$d\nRecognized  %4$d\nExisting text  %5$d\nNo text detected  %6$d\nOutside selection  %7$d</string>
 <string name="history_searchable_ocr_pdf">Searchable OCR PDF</string>
 <string name="tool_redact">Redact</string>
 <string name="menu_reflow_reader">Reflow Reader &amp; Bookmarks</string>
@@ -553,7 +554,7 @@
 <string name="action_save_organized_pdf" tools:ignore="PluralsCandidate">Save Reorganized PDF (%1$d Pages)</string>
 <string name="title_organizer_success">Pages Reorganized Successfully!</string>
 <string name="desc_organizer_success">New page sequence and layout have been saved.</string>
-<string name="error_organizer_failed">Failed to reorganize PDF pages.</string>
+<string name="error_organizer_failed">Page changes could not be saved. Signed files, unsupported links, tagged page moves or duplicated interactive pages may prevent this operation.</string>
 <string name="menu_watermark_pdf">Watermark PDF</string>
 <string name="menu_watermark_pdf_desc">Stamp customizable text or logo watermarks across all pages</string>
 <string name="watermark_headline">Add Document Watermark</string>
@@ -620,7 +621,10 @@
 <string name="select_modified_pdf">Select Modified PDF (Doc B)</string>
 <string name="comparing_documents_progress">Comparing document pages &amp; text…</string>
 <string name="compare_results_title">Comparison Results</string>
-<string name="compare_summary_counts" tools:ignore="PluralsCandidate">%1$d Modified Pages • %2$d Identical Pages</string>
+<string name="compare_summary_counts" tools:ignore="PluralsCandidate">%1$d changed • %2$d matched</string>
+    <string name="compare_scope">Checks extracted text, page geometry and sampled pixels. Fine detail, other PDF features and file identity are outside this check.</string>
+    <string name="compare_geometry_changed">Page size, crop, origin, scale or rotation changed</string>
+    <string name="compare_order_changed">Page order changed</string>
 <string name="no_visual_diff_available">Pages are visually identical.</string>
 <string name="visual_diff_unknown">Visual comparison failed; this page is not counted as identical.</string>
 <string name="visual_diff_preview_unavailable">Visual preview unavailable.</string>
@@ -638,8 +642,11 @@
 <string name="tap_to_change_file">Tap to choose a different PDF</string>
 <string name="tap_to_browse">Tap to browse PDF from device</string>
 <string name="step_choose_format">2. Choose Office Format</string>
-<string name="info_word_export">Extracts headings, paragraphs, bold text, images, and source page dimensions into a Microsoft Word (.docx) file. Complex layout and styling may differ from the PDF.</string>
-<string name="info_excel_export">Extracts positioned table cells into one Microsoft Excel (.xlsx) worksheet per PDF page, with numeric values where recognized. Merged cells and complex styling are not preserved.</string>
+<string name="info_word_export">Exports editable text, simple tables and images to Word. Layout may vary. OCR replaces recognized full-page scans with text. Turn it off to keep scan images.</string>
+<string name="info_word_page_images">Places each rendered PDF page in Word as a picture. Text and shapes cannot be edited separately. Fine detail may soften on large pages.</string>
+<string name="pptx_include_images">Include pictures</string>
+<string name="info_pptx_hybrid">Keeps editable text and separate pictures where possible. Scans, rotated pages, vector graphics and overlapping text may require a single page image.</string>
+<string name="info_excel_export">Extracts cells into one worksheet per page. Clear table borders can preserve merged cells. Check inferred columns, values and formatting.</string>
 <string name="info_pptx_export">Renders each PDF page as an image on a Microsoft PowerPoint (.pptx) slide. Slide text and objects are not editable.</string>
 <string name="pptx_page_images">Page images</string>
 <string name="pptx_editable_text">Editable text</string>
@@ -774,10 +781,12 @@
 <string name="title_ebook_success">Conversion Complete</string>
 <string name="desc_ebook_success">E-book archive successfully generated</string>
 <string name="error_ebook_failed">E-book Conversion Failed</string>
-<string name="menu_flatten_pdf">Flatten &amp; Lock PDF</string>
-<string name="menu_flatten_pdf_desc">Lock form fields &amp; annotations into unalterable vector pages</string>
-<string name="flatten_headline">Permanent Legal Lock</string>
-<string name="flatten_subtitle">Bakes form values, signatures &amp; stamps into immutable pages</string>
+<string name="menu_flatten_pdf">Flatten PDF</string>
+<string name="flatten_signed">Rewriting would invalidate a signature or certification. Flattening is unavailable for this file.</string>
+<string name="flatten_inspection_failed">Unable to verify this file for flattening. Choose another PDF.</string>
+<string name="menu_flatten_pdf_desc">Add selected form and annotation appearances to PDF pages</string>
+<string name="flatten_headline">Flatten selected elements</string>
+<string name="flatten_subtitle">The selected elements lose interactivity in the copy. Flattening does not redact content or prevent later edits.</string>
 <string name="select_pdf_to_flatten">Select PDF to Flatten</string>
 <string name="label_detected_elements">Detected Elements</string>
 <string name="label_form_fields">Fillable Form Fields</string>
@@ -787,12 +796,12 @@
 <string name="val_none">None</string>
 <string name="label_flatten_options">Flatten Options</string>
 <string name="opt_flatten_forms">Flatten Interactive Form Fields</string>
-<string name="desc_opt_flatten_forms">Turns text inputs, checkboxes and radio buttons into permanent text</string>
-<string name="opt_flatten_annots">Flatten Annotations &amp; Signatures</string>
-<string name="desc_opt_flatten_annots">Merges drawings, stamps and comments into page streams</string>
+<string name="desc_opt_flatten_forms">Keep the visible field appearances and remove interactive controls</string>
+<string name="opt_flatten_annots">Flatten Annotations</string>
+<string name="desc_opt_flatten_annots">Include supported drawings, highlights and stamps with stored appearances</string>
 <string name="btn_flatten_pdf">Flatten &amp; Save PDF</string>
-<string name="title_flatten_success">PDF Flattened &amp; Locked</string>
-<string name="desc_flatten_success">Document elements permanently baked into vector pages</string>
+<string name="title_flatten_success">Flattened copy saved</string>
+<string name="desc_flatten_success">The original PDF is unchanged.</string>
 <string name="error_flatten_failed">Failed to Flatten PDF</string>
 <string name="menu_booklet_creator">Booklet Imposition Creator</string>
 <string name="menu_booklet_creator_desc">Generate 2-up saddle-stitch imposed layouts for folded printing</string>
@@ -831,7 +840,14 @@
     <string name="repair_stage_readable">Readable</string>
     <string name="repair_stage_not_readable">Not readable</string>
     <string name="repair_stages">Recovery stages: %1$s</string>
-    <string name="repair_verified_output">Verified repaired output</string>
+    <string name="repair_verified_output">Rebuilt PDF</string>
+    <string name="repair_reopened">Rebuilt PDF reopened</string>
+    <string name="repair_partial">Partial recovery or incomplete verification</string>
+    <string name="repair_check_counts">Readable %1$d • Damaged %2$d • Failed to render %3$d • Unverified %4$d • Missing from original count %5$d</string>
+    <string name="repair_scope">Checks cover a bounded render and referenced content. Unlisted pages are unverified. Missing original material cannot be confirmed from the rebuilt copy.</string>
+    <string name="repair_readable_page">Page %1$d passed basic checks</string>
+    <string name="repair_damaged_page">Page %1$d rendered with a content or resource problem</string>
+    <string name="repair_failed_page">Page %1$d could not be rendered</string>
     <string name="repair_before_after_pages">Pages before repair: %1$d; after repair: %2$d</string>
     <string name="repair_applied_stages">%1$s; %2$s; rebuilt PDF reopened successfully</string>
     <string name="repair_stage_header_restored">Header restored</string>
@@ -1176,7 +1192,7 @@
     <string name="error_storage_recovery">The output could not be saved. Free some storage or choose another folder, then try again.</string>
     <string name="error_password_recovery">This PDF requires a password. Unlock it with the correct password before continuing.</string>
     <string name="redaction_preview_patterns">Find and review selected patterns</string>
-    <string name="ocr_pages_completed" tools:ignore="PluralsCandidate">Recognized %1$d of %2$d pages</string>
+    <string name="ocr_pages_completed" tools:ignore="PluralsCandidate">Processed %1$d of %2$d pages</string>
     <string name="ocr_saving_pdf">Saving searchable PDF…</string>
     <string name="menu_more_tools">All Tools</string>
     <string name="reader_action_search">Search Document</string>
@@ -1408,6 +1424,8 @@
     <string name="markdown_stats_words_chars" tools:ignore="PluralsCandidate">%1$d words · %2$d chars</string>
     <string name="metadata_clean_document">Clean document — zero personal tracking metadata detected.</string>
     <string name="ocr_info_body">Adds an invisible text layer to selected pages without existing readable text. Preserves original page content and uses a bundled offline model.</string>
+    <string name="ocr_include_mixed">Include mixed pages</string>
+    <string name="ocr_mixed_body">Checks the visible page offline and adds search text outside existing text regions. Existing OCR stays in place. Small or overlapping words may be missed.</string>
     <string name="ocr_page_range_label">Pages to OCR</string>
     <string name="ocr_page_range_hint">Blank for all pages, or enter ranges such as 1-3, 5</string>
     <string name="ocr_quality_label">Recognition render quality</string>
@@ -1511,4 +1529,6 @@
     <string name="saved_scans_title">Saved scans</string>
     <string name="saved_scans_description">Open PDFs saved by the scanner</string>
     <string name="saved_scans_empty">No scans saved on this device yet.</string>
+    <string name="scan_rename">Rename</string>
+    <string name="scan_confirm_delete">Delete this private scan?</string>
 </resources>

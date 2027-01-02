@@ -124,7 +124,13 @@ object PdfGateway {
             val callback = object : IPdfJailStringCallback.Stub() {
                 override fun onSuccess(resultJson: String) { response.complete(resultJson) }
                 override fun onFailure(errorCode: Int, errorMessage: String) {
-                    val ex = if (errorCode == 429 || errorMessage.contains("BUSY")) {
+                    val ex = if (operation == "OCR_PROCESS" && errorCode == OcrPageFailure.CODE) {
+                        try {
+                            OcrPageFailure.validated(errorMessage, OcrOptions.fromJson(paramsJson))
+                        } catch (_: Exception) {
+                            WorkerFailure(400, "Invalid OCR failure report")
+                        }
+                    } else if (errorCode == 429 || errorMessage.contains("BUSY")) {
                         WorkerAdmissionBusyException("Jail $errorCode: $errorMessage")
                     } else {
                         WorkerFailure(errorCode, "Jail $errorCode: $errorMessage")
@@ -159,6 +165,7 @@ object PdfGateway {
             if (targets.isNotEmpty()) {
                 outputTransaction.validateAndSnapshot(rawResult, operation)
                 val contract = WorkerResponseValidator.validate(operation, rawResult, targets.size)
+                if (contract is OcrOutputContract) contract.verifySelection(OcrOptions.fromJson(paramsJson))
                 check(jail.completeOperation(operationToken)) { "Worker rejected Host acceptance handshake" }
                 operationToken = 0L // Successfully completed/released
                 outputTransaction.commit()
@@ -203,7 +210,7 @@ object PdfGateway {
     suspend fun executeOcr(
         context: Context, sourceUri: Uri, destUri: Uri,
         language: OcrLanguage, onProgress: (OcrProgress) -> Unit
-    ): StandardOutputContract = executeOcr(
+    ): OcrOutputContract = executeOcr(
         context, sourceUri, destUri, OcrOptions(language = language.model), onProgress
     )
 
@@ -211,7 +218,7 @@ object PdfGateway {
         context: Context, sourceUri: Uri, destUri: Uri,
         options: OcrOptions = OcrOptions(language = OcrLanguagePreference.get(context).model),
         onProgress: (OcrProgress) -> Unit
-    ): StandardOutputContract {
+    ): OcrOutputContract {
         var tracker: OcrProgressTracker? = null
         try {
             return request(context, "OCR_PROCESS", listOf(sourceUri), listOf(destUri), options.toJson()) {
@@ -235,7 +242,7 @@ object PdfGateway {
                 }
                 jail.executeOcr(token, inputs.single(), outputs.single(), options.toJson(), staged.single().sha256,
                     staged.single().size, scratch, progress, result)
-            } as StandardOutputContract
+            } as OcrOutputContract
         } finally { tracker?.close() }
     }
 

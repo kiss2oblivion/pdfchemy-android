@@ -38,8 +38,11 @@
     <string name="visual_diff_preview_unavailable">المعاينة غير متاحة.</string>
     <string name="compare_inconclusive_count">عدد الصفحات التي تعذّرت مقارنتها بصريًا: %1$d</string>
     <string name="banner_office_exporter_desc">حوّل PDF إلى Word أو Excel أو PowerPoint على جهازك.</string>
-    <string name="info_word_export">يستخرج العناوين والفقرات والنص الغامق والصور وأبعاد الصفحات إلى Word (.docx). قد يختلف التخطيط والتنسيق المعقّد.</string>
-    <string name="info_excel_export">ينشئ ورقة Excel (.xlsx) لكل صفحة مع مواضع الخلايا والأرقام المكتشفة. لا يحتفظ بدمج الخلايا أو الأنماط المعقّدة.</string>
+    <string name="info_word_export">يصدّر النص القابل للتحرير والجداول البسيطة والصور إلى Word. قد يتغير التخطيط. يستبدل OCR صور الصفحات الممسوحة بالكامل بالنص الذي يتعرّف عليه. أوقف OCR للاحتفاظ بصور المسح.</string>
+    <string name="info_word_page_images">يُدرج كل صفحة من ملف PDF في Word كصورة. لا يمكن تعديل النص والأشكال بشكل منفصل. قد تقلّ دقة التفاصيل الصغيرة في الصفحات الكبيرة.</string>
+    <string name="pptx_include_images">تضمين الصور</string>
+    <string name="info_pptx_hybrid">يحتفظ بالنص القابل للتحرير والصور المنفصلة متى أمكن. قد تُعرض الصفحات الممسوحة أو المُدارة أو التي تحتوي على رسومات متجهة أو نص متداخل كصورة واحدة.</string>
+    <string name="info_excel_export">ورقة عمل لكل صفحة. قد تحافظ الحدود الواضحة على الخلايا المدمجة. راجع الأعمدة والقيم والتنسيق.</string>
     <string name="info_pptx_export">تصبح كل صفحة صورة على شريحة PowerPoint (.pptx). لا يمكن تعديل النص والعناصر.</string>
     <string name="pptx_page_images">صور الصفحات</string>
     <string name="pptx_editable_text">نص قابل للتحرير</string>
@@ -80,6 +83,8 @@
     <string name="linearize_header_inconsistent">غير متسقة</string>
     <string name="linearize_header_missing">غير موجودة</string>
     <string name="ocr_info_body">يضيف نصًا مخفيًا إلى الصفحات المحددة الخالية من النص المقروء. يحفظ المحتوى الأصلي ويستخدم نموذجًا مدمجًا دون اتصال.</string>
+    <string name="ocr_include_mixed">تضمين الصفحات المختلطة</string>
+    <string name="ocr_mixed_body">يتعرّف على النص الظاهر محليًا خارج مناطق النص الموجودة ويحتفظ بطبقة التعرف السابقة. قد تفوته كلمات صغيرة أو متداخلة.</string>
     <string name="ocr_page_range_label">صفحات التعرّف على النص</string>
     <string name="ocr_page_range_hint">اتركه فارغًا للكل أو أدخل نطاقات مثل 1-3, 5</string>
     <string name="ocr_quality_label">جودة العرض للتعرّف على النص</string>
@@ -87,4 +92,6 @@
     <string name="saved_scans_title">المستندات الممسوحة المحفوظة</string>
     <string name="saved_scans_description">فتح ملفات PDF المحفوظة بالماسح</string>
     <string name="saved_scans_empty">لا توجد مستندات ممسوحة محفوظة بعد على الجهاز.</string>
+    <string name="scan_rename">إعادة التسمية</string>
+    <string name="scan_confirm_delete">هل تريد حذف هذا المسح الضوئي الخاص؟</string>
 </resources>

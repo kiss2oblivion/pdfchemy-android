@@ -38,8 +38,11 @@
     <string name="visual_diff_preview_unavailable">Anteprima non disponibile.</string>
     <string name="compare_inconclusive_count">Pagine senza confronto visivo: %1$d</string>
     <string name="banner_office_exporter_desc">Converti PDF in Word, Excel o PowerPoint sul dispositivo.</string>
-    <string name="info_word_export">Estrae titoli, paragrafi, grassetto, immagini e dimensioni delle pagine in Word (.docx). Impaginazione e stili complessi possono variare.</string>
-    <string name="info_excel_export">Crea un foglio Excel (.xlsx) per pagina con posizioni delle celle e numeri riconosciuti. Non conserva celle unite e stili complessi.</string>
+    <string name="info_word_export">Esporta testo modificabile, tabelle semplici e immagini in Word. Il layout può variare. L’OCR sostituisce le scansioni di pagine intere con il testo riconosciuto. Disattivalo per mantenere le immagini.</string>
+    <string name="info_word_page_images">Inserisce ogni pagina PDF in Word come immagine. Testo e forme non sono modificabili separatamente. I dettagli fini possono perdere nitidezza nelle pagine grandi.</string>
+    <string name="pptx_include_images">Includi immagini</string>
+    <string name="info_pptx_hybrid">Mantiene il testo modificabile e le immagini separate quando possibile. Scansioni, pagine ruotate, grafica vettoriale e testo sovrapposto possono richiedere un’immagine dell’intera pagina.</string>
+    <string name="info_excel_export">Un foglio per pagina. I bordi chiari possono preservare le celle unite. Controlla colonne, valori e formattazione.</string>
     <string name="info_pptx_export">Ogni pagina diventa un’immagine su una diapositiva PowerPoint (.pptx). Testo e oggetti non sono modificabili.</string>
     <string name="pptx_page_images">Immagini delle pagine</string>
     <string name="pptx_editable_text">Testo modificabile</string>
@@ -80,6 +83,8 @@
     <string name="linearize_header_inconsistent">Incoerente</string>
     <string name="linearize_header_missing">Assente</string>
     <string name="ocr_info_body">Aggiunge testo invisibile alle pagine scelte prive di testo leggibile. Conserva il contenuto originale e usa un modello offline integrato.</string>
+    <string name="ocr_include_mixed">Includi pagine miste</string>
+    <string name="ocr_mixed_body">Rileva offline il testo visibile fuori dalle aree con testo esistente. Mantiene il livello OCR precedente. Può omettere parole piccole o sovrapposte.</string>
     <string name="ocr_page_range_label">Pagine per OCR</string>
     <string name="ocr_page_range_hint">Lascia vuoto per tutte o indica intervalli come 1-3, 5</string>
     <string name="ocr_quality_label">Qualità di rendering OCR</string>
@@ -87,4 +92,6 @@
     <string name="saved_scans_title">Scansioni salvate</string>
     <string name="saved_scans_description">Apri i PDF salvati dallo scanner</string>
     <string name="saved_scans_empty">Nessuna scansione salvata sul dispositivo.</string>
+    <string name="scan_rename">Rinomina</string>
+    <string name="scan_confirm_delete">Eliminare questa scansione privata?</string>
 </resources>

@@ -22,7 +22,10 @@ object PdfTextExtractorWorker {
         return extractPagesText(document, 1, document.numberOfPages)
     }
 
-    fun extractPagesText(document: PDDocument, firstPage: Int, lastPage: Int): List<String> {
+    fun extractPagesText(
+        document: PDDocument, firstPage: Int, lastPage: Int,
+        onPosition: ((Int, com.tom_roush.pdfbox.text.TextPosition) -> Unit)? = null
+    ): List<String> {
         require(firstPage in 1..lastPage && lastPage <= document.numberOfPages) { "Invalid text extraction page range" }
         val count = lastPage - firstPage + 1
         require(count <= SecurityLimits.MAX_OUTPUT_FILES) { "Page count quota exceeded" }
@@ -30,6 +33,11 @@ object PdfTextExtractorWorker {
         var totalBytes = 0
         val writer = LimitedWriter()
         val stripper = object : PDFTextStripper() {
+            override fun processTextPosition(text: com.tom_roush.pdfbox.text.TextPosition) {
+                onPosition?.invoke(currentPageNo - 1, text)
+                super.processTextPosition(text)
+            }
+
             override fun endPage(page: com.tom_roush.pdfbox.pdmodel.PDPage) {
                 super.endPage(page)
                 val text = writer.text.toString()

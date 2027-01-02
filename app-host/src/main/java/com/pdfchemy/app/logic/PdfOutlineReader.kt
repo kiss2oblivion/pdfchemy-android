@@ -58,29 +58,7 @@ object PdfOutlineReader {
             val destUri = Uri.fromFile(tempFile)
             PdfGateway.executeEngine(context, "OUTLINE_READ", sourceUri, destUri, params)
             
-            val contract = com.pdfchemy.app.jail.WorkerResponseValidator.parseOutlineFile(tempFile)
-            
-            fun mapBookmark(b: OutlineBookmarkContract): OutlineBookmark {
-                return OutlineBookmark(
-                    title = b.title,
-                    pageNumber = b.pageNumber,
-                    children = b.children.map(::mapBookmark)
-                )
-            }
-            
-            ReflowDocumentData(
-                sections = contract.sections.map { s ->
-                    ReflowSection(
-                        pageNumber = s.pageNumber,
-                        title = s.title,
-                        paragraphs = s.paragraphs
-                    )
-                },
-                bookmarks = contract.bookmarks.map(::mapBookmark),
-                isScannedOnly = contract.isScannedOnly,
-                totalPages = contract.totalPages,
-                pageLabels = contract.pageLabels
-            )
+            fromContract(com.pdfchemy.app.jail.WorkerResponseValidator.parseOutlineFile(tempFile))
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
@@ -89,6 +67,30 @@ object PdfOutlineReader {
         } finally {
             tempFile.delete()
         }
+    }
+
+    internal fun fromContract(contract: ReflowDocumentContract): ReflowDocumentData {
+        fun mapBookmark(b: OutlineBookmarkContract): OutlineBookmark {
+            return OutlineBookmark(
+                title = b.title,
+                pageNumber = b.pageNumber,
+                children = b.children.map(::mapBookmark)
+            )
+        }
+
+        return ReflowDocumentData(
+            sections = contract.sections.map { s ->
+                ReflowSection(
+                    pageNumber = s.pageNumber,
+                    title = s.title,
+                    paragraphs = s.paragraphs
+                )
+            },
+            bookmarks = contract.bookmarks.map(::mapBookmark),
+            isScannedOnly = contract.isScannedOnly,
+            totalPages = contract.totalPages,
+            pageLabels = contract.pageLabels
+        )
     }
 
     suspend fun extractOutline(context: Context, sourceUri: Uri): List<OutlineBookmark> = loadReflowDocument(context, sourceUri, includeSections = false).bookmarks

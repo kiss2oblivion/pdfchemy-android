@@ -38,8 +38,11 @@
     <string name="visual_diff_preview_unavailable">Просмотр недоступен.</string>
     <string name="compare_inconclusive_count">Страниц без визуального сравнения: %1$d</string>
     <string name="banner_office_exporter_desc">Преобразуйте PDF в Word, Excel или PowerPoint на устройстве.</string>
-    <string name="info_word_export">Переносит в Word (.docx) заголовки, абзацы, полужирный текст, изображения и размеры страниц. Сложная вёрстка и стили могут измениться.</string>
-    <string name="info_excel_export">Создаёт лист Excel (.xlsx) для каждой страницы с позициями ячеек и распознанными числами. Объединение ячеек и сложные стили не сохраняются.</string>
+    <string name="info_word_export">Экспортирует редактируемый текст, простые таблицы и изображения в Word. Макет может измениться. OCR заменяет сканы целых страниц распознанным текстом. Чтобы сохранить изображения, отключите OCR.</string>
+    <string name="info_word_page_images">Вставляет каждую страницу PDF в Word как изображение. Текст и фигуры нельзя редактировать по отдельности. На больших страницах мелкие детали могут потерять чёткость.</string>
+    <string name="pptx_include_images">Включить изображения</string>
+    <string name="info_pptx_hybrid">По возможности сохраняет редактируемый текст и отдельные изображения. Для сканов, повёрнутых страниц, векторной графики и наложенного текста может потребоваться изображение всей страницы.</string>
+    <string name="info_excel_export">Один лист на страницу. Чёткие границы помогают сохранить объединённые ячейки. Проверьте столбцы, значения и форматирование.</string>
     <string name="info_pptx_export">Каждая страница становится изображением на слайде PowerPoint (.pptx). Текст и объекты нельзя редактировать.</string>
     <string name="pptx_page_images">Изображения страниц</string>
     <string name="pptx_editable_text">Редактируемый текст</string>
@@ -80,6 +83,8 @@
     <string name="linearize_header_inconsistent">Несогласованный</string>
     <string name="linearize_header_missing">Отсутствует</string>
     <string name="ocr_info_body">Добавляет невидимый текст на выбранные страницы без читаемого текста. Сохраняет оригинал и использует встроенную автономную модель.</string>
+    <string name="ocr_include_mixed">Включить смешанные страницы</string>
+    <string name="ocr_mixed_body">Распознаёт текст на устройстве за пределами существующих текстовых областей. Сохраняет прежний слой OCR. Мелкие и перекрывающиеся слова могут быть пропущены.</string>
     <string name="ocr_page_range_label">Страницы для OCR</string>
     <string name="ocr_page_range_hint">Пустое поле — все страницы. Пример диапазонов: 1-3, 5</string>
     <string name="ocr_quality_label">Качество отрисовки для OCR</string>
@@ -87,4 +92,6 @@
     <string name="saved_scans_title">Сохранённые сканы</string>
     <string name="saved_scans_description">Открыть PDF, сохранённые сканером</string>
     <string name="saved_scans_empty">На устройстве пока нет сохранённых сканов.</string>
+    <string name="scan_rename">Переименовать</string>
+    <string name="scan_confirm_delete">Удалить этот личный скан?</string>
 </resources>

@@ -463,9 +463,10 @@
 <string name="select_pdf_for_ocr">PDF दस्तावेज़ चुनें</string>
 <string name="ocr_processing_generic">टेक्स्ट का विश्लेषण और पहचान की जा रही है…</string>
 <string name="action_create_searchable_pdf">खोजने योग्य PDF बनाएं</string>
-<string name="title_ocr_success">खोजने योग्य PDF बनाई गई!</string>
-<string name="desc_ocr_success">पूरी खोज क्षमता के लिए एक अदृश्य टेक्स्ट परत जोड़ी गई है।</string>
+<string name="title_ocr_success">OCR कॉपी सेव हुई</string>
+<string name="desc_ocr_success">टेक्स्ट जोड़ा गया  %1$d\nसिर्फ़ मौजूदा टेक्स्ट  %2$d\nटेक्स्ट नहीं मिला  %3$d\nचयन से बाहर  %4$d</string>
 <string name="error_ocr_failed">OCR पहचान विफल रही।</string>
+<string name="error_ocr_page">OCR पेज %1$d पर रुक गया। कोई कॉपी सेव नहीं हुई।\nविफल  %2$d\nसंसाधित नहीं हुए  %3$d\nटेक्स्ट पहचाना गया  %4$d\nमौजूदा टेक्स्ट  %5$d\nकोई टेक्स्ट नहीं मिला  %6$d\nचयन से बाहर  %7$d</string>
 <string name="history_searchable_ocr_pdf">खोजने योग्य OCR PDF</string>
 <string name="tool_redact">संपादित करें</string>
 <string name="menu_reflow_reader">रिफ्लो रीडर और बुकमार्क</string>
@@ -1077,7 +1078,7 @@
     <string name="error_storage_recovery">The output could not be saved. Free some storage or choose another folder, then try again.</string>
     <string name="error_password_recovery">This PDF requires a password. Unlock it with the correct password before continuing.</string>
     <string name="redaction_preview_patterns">Find and review selected patterns</string>
-    <string name="ocr_pages_completed">Recognized %1$d of %2$d pages</string>
+    <string name="ocr_pages_completed">%2$d में से %1$d पेज संसाधित</string>
     <string name="ocr_saving_pdf">Saving searchable PDF…</string>
     <string name="table_extractor_error_save">CSV फ़ाइल सहेजने में विफल।</string>
     <string name="table_extractor_error_extract">दस्तावेज़ से सारणीबद्ध डेटा निकालने में विफल।</string>

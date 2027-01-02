@@ -75,6 +75,23 @@ class ScanPageEditorTest {
     }
 
     @Test
+    fun largePagePreviewIsBoundedAndFailedEditsLeaveTheDraftUntouched() {
+        val page = Bitmap.createBitmap(2400, 1200, Bitmap.Config.ARGB_8888)
+        try {
+            page.eraseColor(Color.BLUE)
+            val preview = ScanPageEditor.preview(page, ScanPageEditor.CropMargins(left = .25f), 90)
+            try {
+                assertEquals(384, preview.width)
+                assertEquals(576, preview.height)
+                assertEquals(Color.BLUE, preview.getPixel(0, 0))
+            } finally { preview.recycle() }
+            assertTrue(runCatching { ScanPageEditor.preview(page, ScanPageEditor.CropMargins(top = .7f), 90) }.isFailure)
+            assertEquals(2400, page.width)
+            assertEquals(Color.BLUE, page.getPixel(0, 0))
+        } finally { page.recycle() }
+    }
+
+    @Test
     fun identityEditDoesNotAllocateAndInvalidMarginsFail() {
         val source = Bitmap.createBitmap(20, 10, Bitmap.Config.ARGB_8888)
         try {

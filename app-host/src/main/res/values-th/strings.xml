@@ -463,9 +463,10 @@
 <string name="select_pdf_for_ocr">เลือกเอกสาร PDF</string>
 <string name="ocr_processing_generic">กำลังวิเคราะห์และรู้จำตัวอักษร…</string>
 <string name="action_create_searchable_pdf">สร้าง PDF ที่ค้นหาข้อความได้</string>
-<string name="title_ocr_success">สร้าง PDF ค้นหาข้อความได้สำเร็จ!</string>
-<string name="desc_ocr_success">เพิ่มเลเยอร์ข้อความล่องหนเพื่อให้คุณสามารถค้นหาและคัดลอกข้อความได้</string>
+<string name="title_ocr_success">บันทึกสำเนา OCR แล้ว</string>
+<string name="desc_ocr_success">เพิ่มข้อความ  %1$d\nเฉพาะข้อความเดิม  %2$d\nไม่พบข้อความ  %3$d\nไม่ได้เลือก  %4$d</string>
 <string name="error_ocr_failed">การรู้จำข้อความ OCR ล้มเหลว</string>
+<string name="error_ocr_page">OCR หยุดที่หน้า %1$d ไม่ได้บันทึกสำเนา\nล้มเหลว  %2$d\nยังไม่ประมวลผล  %3$d\nรู้จำข้อความแล้ว  %4$d\nมีข้อความอยู่แล้ว  %5$d\nไม่พบข้อความ  %6$d\nนอกช่วงที่เลือก  %7$d</string>
 <string name="history_searchable_ocr_pdf">PDF ที่ผ่านการทำ OCR</string>
 <string name="tool_redact">เซ็นเซอร์</string>
 <string name="menu_reflow_reader">โหมดอ่านสบายตาและสารบัญ</string>
@@ -1077,7 +1078,7 @@
     <string name="error_storage_recovery">The output could not be saved. Free some storage or choose another folder, then try again.</string>
     <string name="error_password_recovery">This PDF requires a password. Unlock it with the correct password before continuing.</string>
     <string name="redaction_preview_patterns">Find and review selected patterns</string>
-    <string name="ocr_pages_completed">Recognized %1$d of %2$d pages</string>
+    <string name="ocr_pages_completed">ประมวลผลแล้ว %1$d จาก %2$d หน้า</string>
     <string name="ocr_saving_pdf">Saving searchable PDF…</string>
     <string name="table_extractor_error_save">บันทึกไฟล์ CSV ไม่สำเร็จ</string>
     <string name="table_extractor_error_extract">ไม่สามารถแยกข้อมูลตารางจากเอกสารได้</string>

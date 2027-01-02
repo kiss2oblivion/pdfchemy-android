@@ -6,6 +6,7 @@ import android.os.*
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.pdfchemy.app.sandbox.IPdfNativeRendererService
+import com.pdfchemy.app.sandbox.ReaderSession
 import com.pdfchemy.app.utils.DocumentStager
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
@@ -33,6 +34,62 @@ class NativeRendererIsolationSecurityTest {
         assertTrue(context.bindService(Intent().setClassName(context, "com.pdfchemy.app.sandbox.PdfNativeRendererService"), connection, Context.BIND_AUTO_CREATE))
         return Binding(IPdfNativeRendererService.Stub.asInterface(withTimeout(10_000) { channel.receive() })) { context.unbindService(connection) }
     }
+    @Test(timeout = 60_000) fun openReaderRecoversFromRendererDeathAndRechecksSnapshot() = runBlocking<Unit> {
+        PDFBoxResourceLoader.init(context)
+        val file = File.createTempFile("reader_reconnect_", ".pdf", context.cacheDir)
+        val hostPid = Process.myPid()
+        suspend fun stopRenderer(): Int = bind().use { binding ->
+            val pid = binding.renderer.workerPid
+            assertNotEquals(hostPid, pid)
+            assertNotEquals(Process.myUid(), binding.renderer.workerUid)
+            val death = CompletableDeferred<Unit>()
+            binding.renderer.asBinder().linkToDeath({ death.complete(Unit) }, 0)
+            binding.renderer.abortWorker()
+            withTimeout(10_000) { death.await() }
+            pid
+        }
+        try {
+            PDDocument().use { pdf ->
+                val page = PDPage().also(pdf::addPage)
+                com.tom_roush.pdfbox.pdmodel.PDPageContentStream(pdf, page).use { stream ->
+                    stream.addRect(80f, 160f, 85f, 120f)
+                    stream.fill()
+                }
+                pdf.save(file)
+            }
+            val original = file.readBytes()
+            val lease = DocumentStager.stageDocumentWithLease(context, Uri.fromFile(file))
+            val staged = File(requireNotNull(lease.document.uri.path))
+            try {
+                assertNotEquals(file.canonicalPath, staged.canonicalPath)
+                ReaderSession(context, lease.document.uri).use { reader ->
+                    val before = requireNotNull(reader.render(0, 512))
+                    try {
+                        val firstPid = stopRenderer()
+                        val after = requireNotNull(reader.render(0, 512))
+                        try { assertTrue(before.sameAs(after)) } finally { after.recycle() }
+                        assertNotEquals(firstPid, stopRenderer())
+                    } finally { before.recycle() }
+                    check(staged.setWritable(true))
+                    java.io.RandomAccessFile(staged, "rw").use { copy ->
+                        copy.seek(10)
+                        val byte = copy.read()
+                        copy.seek(10)
+                        copy.write(byte xor 1)
+                    }
+                    check(staged.setWritable(false))
+                    assertEquals(original.size.toLong(), staged.length())
+                    val rejected = runCatching { reader.render(0, 512)?.recycle() }.exceptionOrNull()
+                    assertTrue(rejected is IllegalArgumentException)
+                    assertTrue(rejected?.message?.contains("Staged SHA-256 mismatch") == true)
+                    assertEquals(hostPid, Process.myPid())
+                }
+            } finally { lease.discard() }
+            assertFalse(staged.exists())
+            assertArrayEquals(original, file.readBytes())
+        } finally { file.delete() }
+    }
+
     @Test(timeout = 60_000) fun nativeRendererHasAnIsolatedUidAndItsOwnHardDeadline() = runBlocking<Unit> {
         val original = File.createTempFile("renderer_deadline_", ".pdf", context.cacheDir)
         PDFBoxResourceLoader.init(context)

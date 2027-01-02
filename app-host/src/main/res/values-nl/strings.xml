@@ -463,9 +463,10 @@
 <string name="select_pdf_for_ocr">Selecteer PDF-document</string>
 <string name="ocr_processing_generic">Tekst analyseren en herkennen…</string>
 <string name="action_create_searchable_pdf">Doorzoekbare PDF Maken</string>
-<string name="title_ocr_success">Doorzoekbare PDF Aangemaakt!</string>
-<string name="desc_ocr_success">Onzichtbare tekstlaag toegevoegd waarmee tekst doorzocht en gekopieerd kan worden.</string>
+<string name="title_ocr_success">OCR-kopie opgeslagen</string>
+<string name="desc_ocr_success">Tekst toegevoegd  %1$d\nAlleen bestaande tekst  %2$d\nGeen tekst herkend  %3$d\nBuiten selectie  %4$d</string>
 <string name="error_ocr_failed">OCR-tekstherkenning mislukt.</string>
+<string name="error_ocr_page">OCR is gestopt op pagina %1$d. Er is geen kopie opgeslagen.\nMislukt  %2$d\nNiet verwerkt  %3$d\nTekst herkend  %4$d\nBestaande tekst  %5$d\nGeen tekst gevonden  %6$d\nBuiten selectie  %7$d</string>
 <string name="history_searchable_ocr_pdf">Doorzoekbare OCR-PDF</string>
 <string name="tool_redact">Zwartmaken</string>
 <string name="menu_reflow_reader">Leesmodus &amp; Inhoudsopgave</string>
@@ -1077,7 +1078,7 @@
     <string name="error_storage_recovery">The output could not be saved. Free some storage or choose another folder, then try again.</string>
     <string name="error_password_recovery">This PDF requires a password. Unlock it with the correct password before continuing.</string>
     <string name="redaction_preview_patterns">Find and review selected patterns</string>
-    <string name="ocr_pages_completed">Recognized %1$d of %2$d pages</string>
+    <string name="ocr_pages_completed">%1$d van %2$d pagina’s verwerkt</string>
     <string name="ocr_saving_pdf">Saving searchable PDF…</string>
     <string name="table_extractor_error_save">Kan CSV-bestand niet opslaan.</string>
     <string name="table_extractor_error_extract">Kan tabelgegevens niet uit document extraheren.</string>

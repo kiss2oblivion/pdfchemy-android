@@ -471,9 +471,10 @@
 <string name="select_pdf_for_ocr">Pilih Dokumen PDF</string>
 <string name="ocr_processing_generic">Menganalisis dan mengenali teks…</string>
 <string name="action_create_searchable_pdf">Buat PDF Dapat Dicari</string>
-<string name="title_ocr_success">PDF Dapat Dicari Berhasil Dibuat!</string>
-<string name="desc_ocr_success">Lapisan teks tak terlihat telah ditambahkan untuk pencarian kata penuh.</string>
+<string name="title_ocr_success">Salinan OCR disimpan</string>
+<string name="desc_ocr_success">Teks ditambahkan  %1$d\nHanya teks lama  %2$d\nTeks tidak terdeteksi  %3$d\nDi luar pilihan  %4$d</string>
 <string name="error_ocr_failed">Pengenalan OCR gagal.</string>
+<string name="error_ocr_page">OCR berhenti di halaman %1$d. Salinan tidak disimpan.\nGagal  %2$d\nBelum diproses  %3$d\nTeks dikenali  %4$d\nTeks yang ada  %5$d\nTeks tidak terdeteksi  %6$d\nDi luar pilihan  %7$d</string>
 <string name="history_searchable_ocr_pdf">PDF OCR Dapat Dicari</string>
 <string name="tool_redact">Sensor</string>
 <string name="menu_reflow_reader">Pembaca Nyaman &amp; Pembatas Buku</string>
@@ -1087,7 +1088,7 @@
     <string name="error_storage_recovery">The output could not be saved. Free some storage or choose another folder, then try again.</string>
     <string name="error_password_recovery">This PDF requires a password. Unlock it with the correct password before continuing.</string>
     <string name="redaction_preview_patterns">Find and review selected patterns</string>
-    <string name="ocr_pages_completed">Recognized %1$d of %2$d pages</string>
+    <string name="ocr_pages_completed">%1$d dari %2$d halaman diproses</string>
     <string name="ocr_saving_pdf">Saving searchable PDF…</string>
     <string name="table_extractor_error_save">Gagal menyimpan file CSV.</string>
     <string name="table_extractor_error_extract">Gagal mengekstrak data tabel dari dokumen.</string>

@@ -38,8 +38,11 @@
     <string name="visual_diff_preview_unavailable">Pratinjau tidak tersedia.</string>
     <string name="compare_inconclusive_count">Halaman tanpa perbandingan visual: %1$d</string>
     <string name="banner_office_exporter_desc">Konversi PDF ke Word, Excel, atau PowerPoint di perangkat ini.</string>
-    <string name="info_word_export">Mengekstrak judul, paragraf, teks tebal, gambar, dan ukuran halaman ke Word (.docx). Tata letak dan gaya rumit dapat berubah.</string>
-    <string name="info_excel_export">Membuat satu lembar Excel (.xlsx) per halaman dengan posisi sel dan angka yang dikenali. Sel gabungan dan gaya rumit tidak dipertahankan.</string>
+    <string name="info_word_export">Ekspor teks yang dapat diedit, tabel sederhana, dan gambar ke Word. Tata letak bisa berubah. OCR mengganti hasil pindai satu halaman penuh yang dikenali dengan teks. Nonaktifkan OCR untuk mempertahankan gambar.</string>
+    <string name="info_word_page_images">Menyisipkan setiap halaman PDF sebagai gambar di Word. Teks dan bentuk tidak dapat diedit secara terpisah. Detail halus mungkin kurang tajam di halaman besar.</string>
+    <string name="pptx_include_images">Sertakan gambar</string>
+    <string name="info_pptx_hybrid">Mempertahankan teks yang dapat diedit dan gambar terpisah jika memungkinkan. Pindaian, halaman yang diputar, grafik vektor, dan teks yang bertumpuk mungkin memerlukan satu gambar seluruh halaman.</string>
+    <string name="info_excel_export">Satu lembar kerja per halaman. Garis tabel yang jelas dapat mempertahankan sel gabungan. Periksa kolom, nilai, dan format.</string>
     <string name="info_pptx_export">Setiap halaman menjadi gambar pada slide PowerPoint (.pptx). Teks dan objek tidak dapat diedit.</string>
     <string name="pptx_page_images">Gambar halaman</string>
     <string name="pptx_editable_text">Teks yang dapat diedit</string>
@@ -80,6 +83,8 @@
     <string name="linearize_header_inconsistent">Tidak konsisten</string>
     <string name="linearize_header_missing">Tidak ada</string>
     <string name="ocr_info_body">Menambah teks tak terlihat pada halaman terpilih tanpa teks terbaca. Konten asli tetap utuh dan model bawaan bekerja offline.</string>
+    <string name="ocr_include_mixed">Sertakan halaman campuran</string>
+    <string name="ocr_mixed_body">Mendeteksi teks yang terlihat secara offline di luar area teks yang ada. OCR lama tetap ada. Kata kecil atau bertumpuk bisa terlewat.</string>
     <string name="ocr_page_range_label">Halaman untuk OCR</string>
     <string name="ocr_page_range_hint">Kosongkan untuk semua atau masukkan rentang seperti 1-3, 5</string>
     <string name="ocr_quality_label">Kualitas render OCR</string>
@@ -87,4 +92,6 @@
     <string name="saved_scans_title">Pindaian tersimpan</string>
     <string name="saved_scans_description">Buka PDF yang disimpan pemindai</string>
     <string name="saved_scans_empty">Belum ada pindaian tersimpan di perangkat ini.</string>
+    <string name="scan_rename">Ganti nama</string>
+    <string name="scan_confirm_delete">Hapus pindaian pribadi ini?</string>
 </resources>

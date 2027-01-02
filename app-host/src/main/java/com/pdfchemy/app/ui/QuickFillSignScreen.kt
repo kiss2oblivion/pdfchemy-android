@@ -17,6 +17,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -44,6 +45,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pdfchemy.app.R
+import com.pdfchemy.app.utils.DocumentStager
+import kotlinx.coroutines.isActive
 import com.pdfchemy.app.logic.EditorSession
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.ui.unit.IntOffset
@@ -74,36 +77,94 @@ fun QuickFillSignScreen(
     initialPdfUri: Uri? = null,
     onBack: () -> Unit
 ) {
+    SecureScreenContent()
     val context = LocalContext.current
+    val compact = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 480
     val continuityUri by viewModel.continuityDocumentUri.collectAsState()
 
-    var selectedPdfUri by remember { mutableStateOf<Uri?>(initialPdfUri ?: continuityUri) }
-    var currentPageIndex by remember { mutableIntStateOf(0) }
-    var isSaving by remember { mutableStateOf(false) }
-
-    var selectedTool by remember { mutableStateOf(QuickFillTool.TEXT) }
-    var textToPlace by remember { mutableStateOf("John Doe") }
-    var showTextDialog by remember { mutableStateOf(false) }
-    var showSignDialog by remember { mutableStateOf(false) }
-    var savedSignaturePoints by remember { mutableStateOf<List<DrawingPoint>?>(null) }
-
-    val session = remember { EditorSession() }
-    var sessionTick by remember { mutableIntStateOf(0) }
-    val pageModifications = remember(sessionTick) { session.getModifications() }
-    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
-
-    val preview = rememberEditablePdfPage(selectedPdfUri, currentPageIndex)
-    val totalPages = preview.count
-    val currentPageBitmap = preview.bitmap
-    val isRenderingPage = preview.loading
-
-    val filePickerLauncher = rememberVanguardPdfPicker { uri ->
-        selectedPdfUri = uri
-        currentPageIndex = 0
-        session.reset(); sessionTick++
+    val entry = initialPdfUri ?: continuityUri
+    val draft = remember(entry) {
+        viewModel.quickFillDraft?.takeIf { it.entry == entry } ?: QuickFillDraft(entry)
+    }
+    DisposableEffect(draft) {
+        if (viewModel.quickFillDraft !== draft) viewModel.quickFillDraft?.close()
+        viewModel.quickFillDraft = draft
+        onDispose {
+            if (context.findActivity()?.isChangingConfigurations != true && viewModel.quickFillDraft === draft) {
+                viewModel.quickFillDraft = null
+                draft.close()
+            }
+        }
     }
 
-    val draftExit = remember { DocumentDraftExit() }
+    val ready = draft.ready
+    val selectedPdfUri = ready?.uri
+    var currentPageIndex by draft::page
+    val isSaving = draft.save != null || draft.pendingExit != null
+    var selectedTool by remember(ready) { mutableStateOf(QuickFillTool.TEXT) }
+    var textToPlace by remember(ready) { mutableStateOf("John Doe") }
+    var showTextDialog by remember(ready) { mutableStateOf(false) }
+    var showSignDialog by remember(ready) { mutableStateOf(false) }
+    var savedSignaturePoints by remember(ready) { mutableStateOf<List<DrawingPoint>?>(null) }
+
+    val session = ready?.session ?: remember { EditorSession() }
+    var sessionTick by remember(ready) { mutableIntStateOf(0) }
+    val pageModifications = remember(ready, sessionTick) { session.getModifications() }
+    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+    val totalPages = ready?.pages ?: 0
+    var requested by remember(draft) { mutableStateOf(entry.takeIf { ready == null }) }
+    var requestFailed by remember(draft) { mutableStateOf(false) }
+    var preview by remember(draft) { mutableStateOf<Pair<Int, android.graphics.Bitmap>?>(null) }
+    val currentPageBitmap = preview?.takeIf { it.first == currentPageIndex }?.second
+    val isRenderingPage = requested != null || (currentPageBitmap == null && !requestFailed)
+    DisposableEffect(preview) {
+        val image = preview?.second
+        onDispose { image?.recycle() }
+    }
+
+    LaunchedEffect(draft, requested, currentPageIndex) {
+        val source = requested
+        requestFailed = false
+        guardDocumentLoad(onFailure = {
+            requestFailed = true
+            requested = null
+            Toast.makeText(context, context.getString(R.string.document_load_recovery), Toast.LENGTH_LONG).show()
+        }) {
+            if (source != null) {
+                val lease = DocumentStager.stageDocumentCancellationSafe(context, source)
+                val borrowed = source.takeIf { it == entry }
+                var accepted = false
+                try {
+                    val uri = lease.document.uri
+                    val count = PdfEditor.getPageCount(context, uri)
+                    require(count > 0)
+                    val bitmap = requireNotNull(PdfEditor.renderPageBitmap(context, uri, 0, targetWidth = 720))
+                    if (!isActive || source != requested || draft.save != null) {
+                        bitmap.recycle()
+                        return@guardDocumentLoad
+                    }
+                    draft.replace(QuickFillDraft.Ready(lease, borrowed, count))
+                    preview = 0 to bitmap
+                    accepted = true
+                    requested = null
+                } finally {
+                    if (!accepted) lease.discard(borrowed)
+                }
+            } else if (ready != null && currentPageBitmap == null) {
+                val page = currentPageIndex
+                val bitmap = requireNotNull(PdfEditor.renderPageBitmap(context, ready.uri, page, targetWidth = 720))
+                if (isActive && page == draft.page && ready === draft.ready) preview = page to bitmap
+                else bitmap.recycle()
+            }
+        }
+    }
+
+    val filePickerLauncher = rememberVanguardPdfPicker { uri ->
+        if (draft.save == null && viewModel.quickFillDraft === draft) requested = uri
+        else DocumentStager.release(uri)
+    }
+
+    val draftExit = draft.exit
     fun proceed(action: DraftExit) {
         when (action) {
             DraftExit.BACK -> onBack()
@@ -111,42 +172,69 @@ fun QuickFillSignScreen(
         }
     }
 
-    val saveFileLauncher = rememberPreferredDocumentCreator("application/pdf") { destUri ->
-        val srcUri = selectedPdfUri
-        if (destUri == null || srcUri == null) {
-            draftExit.finishSave(false)
+    fun acceptDestination(operation: QuickFillDraft.Save, destUri: Uri?) {
+        if (destUri == null) {
+            if (operation.destination == null) draft.finish(operation, false)
+        } else if (draft.save !== operation || operation.destination != null || operation.document !== draft.ready) {
+            if (operation.destination != destUri) {
+                com.pdfchemy.app.logic.OutputPolicy.deleteIfFresh(context, destUri)
+            }
         } else {
-            val modifications = session.getModifications()
-            isSaving = true
+            val owner = operation.document
+            val modifications = owner.session.getModifications()
+            operation.destination = destUri
             viewModel.exportEditedPdf(
-                context, srcUri, destUri, modifications,
-                onCancelled = {
-                    isSaving = false
-                    draftExit.finishSave(false)
-                }
+                context.applicationContext, owner.uri, destUri, modifications,
+                onCancelled = { draft.finish(operation, false) }
             ) { success ->
-                isSaving = false
-                val savedCurrentDraft = success && session.getModifications() == modifications
-                if (savedCurrentDraft) session.markSaved()
-                val next = draftExit.finishSave(savedCurrentDraft)
-                if (next != null) proceed(next)
-                if (success) {
-                    Toast.makeText(context, context.getString(R.string.quick_fill_success), Toast.LENGTH_SHORT).show()
-                } else {
-                    Toast.makeText(context, context.getString(R.string.error), Toast.LENGTH_SHORT).show()
-                }
+                if (draft.save !== operation) return@exportEditedPdf
+                val savedCurrentDraft = success && owner.session.getModifications() == modifications
+                if (savedCurrentDraft) owner.session.markSaved()
+                draft.pendingExit = draft.finish(operation, savedCurrentDraft)
+                val message = if (success) R.string.quick_fill_success else R.string.error
+                Toast.makeText(context.applicationContext, message, Toast.LENGTH_SHORT).show()
             }
         }
     }
 
+    // Tie the picker to this request only. Recreating the Activity cancels an
+    // unconfirmed dialog, but a handed-off export is owned by the ViewModel.
+    val picking = draft.save
+    if (picking != null && picking.destination == null) key(picking) {
+        val launcher = rememberPreferredDocumentCreator("application/pdf") { acceptDestination(picking, it) }
+        DisposableEffect(picking) {
+            onDispose {
+                if (picking.destination == null) draft.finish(picking, false)
+            }
+        }
+        LaunchedEffect(picking) {
+            if (draft.save === picking && picking.destination == null) {
+                launcher.launch(FileUtil.generateSuggestedName(context, picking.document.uri, "filled"))
+            }
+        }
+    }
+
+    LaunchedEffect(draft, draft.pendingExit) {
+        val action = draft.pendingExit ?: return@LaunchedEffect
+        draft.pendingExit = null
+        proceed(action)
+    }
+
     fun requestExit(action: DraftExit) {
-        if (!isSaving) draftExit.request(action, session.isDirty, ::proceed)
+        if (draft.save == null && draft.pendingExit == null) draftExit.request(action, session.isDirty, ::proceed)
     }
     BackHandler { requestExit(DraftExit.BACK) }
-    draftExit.Confirm(
-        onSave = { saveFileLauncher.launch(FileUtil.generateSuggestedName(context, selectedPdfUri, "filled")) },
-        proceed = ::proceed
-    )
+    // A local function reference can compare equal across replacements despite
+    // capturing the previous document. Give the button and prompt one owner.
+    val saveCopy: () -> Unit = remember(draft, ready) {
+        {
+            if (ready != null && ready === draft.ready && draft.save == null && draft.pendingExit == null) {
+                if (requested == null) draft.save = QuickFillDraft.Save(ready)
+                else draftExit.finishSave(false)
+            }
+        }
+    }
+    draftExit.Confirm(onSave = saveCopy, proceed = ::proceed)
 
     fun addAnnotationAt(xRatio: Float, yRatio: Float) {
         if (selectedTool == QuickFillTool.SIGNATURE) {
@@ -304,7 +392,10 @@ fun QuickFillSignScreen(
         containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.quick_fill_title)) },
+                title = {
+                    Text(stringResource(R.string.quick_fill_title), maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
                 navigationIcon = {
                     IconButton(onClick = { requestExit(DraftExit.BACK) }, enabled = !isSaving) {
@@ -313,7 +404,7 @@ fun QuickFillSignScreen(
                 },
                 actions = {
                     if (selectedPdfUri != null) {
-                        IconButton(onClick = { requestExit(DraftExit.OPEN_FILE) }, enabled = !isSaving) {
+                        IconButton(onClick = { requestExit(DraftExit.OPEN_FILE) }, enabled = !isSaving && requested == null) {
                             Icon(Icons.Rounded.FolderOpen, contentDescription = stringResource(R.string.select_pdf))
                         }
                         IconButton(
@@ -342,13 +433,12 @@ fun QuickFillSignScreen(
                         ) {
                             Icon(Icons.AutoMirrored.Rounded.Redo, contentDescription = stringResource(R.string.action_redo))
                         }
-                        Button(
-                            onClick = {
-                                val suggestedName = FileUtil.generateSuggestedName(context, selectedPdfUri, "filled")
-                                saveFileLauncher.launch(suggestedName)
-                            },
-                            enabled = !isSaving
-                        ) {
+                        if (compact) {
+                            IconButton(onClick = saveCopy, enabled = !isSaving) {
+                                if (isSaving) CircularProgressIndicator(modifier = Modifier.size(16.dp))
+                                else Icon(Icons.Rounded.Save, contentDescription = stringResource(R.string.quick_fill_action_save))
+                            }
+                        } else Button(onClick = saveCopy, enabled = !isSaving, modifier = Modifier.widthIn(max = 180.dp)) {
                             if (isSaving) {
                                 CircularProgressIndicator(modifier = Modifier.size(16.dp), color = MaterialTheme.colorScheme.onPrimary)
                             } else {
@@ -368,7 +458,9 @@ fun QuickFillSignScreen(
                 .padding(padding),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            if (selectedPdfUri == null) {
+            if (selectedPdfUri == null && requested != null) {
+                CircularProgressIndicator()
+            } else if (selectedPdfUri == null) {
                 Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                     Button(
                         onClick = { filePickerLauncher.launch(arrayOf("application/pdf")) },
@@ -386,7 +478,7 @@ fun QuickFillSignScreen(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(6.dp),
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(6.dp),
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -454,7 +546,7 @@ fun QuickFillSignScreen(
                                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
                                 .background(Color.White)
                                 .onSizeChanged { canvasSize = it }
-                                .pointerInput(currentPageIndex, selectedTool, textToPlace) {
+                                .pointerInput(ready, currentPageIndex, selectedTool, textToPlace) {
                                     detectTapGestures { offset ->
                                         if (size.width > 0 && size.height > 0) {
                                             val xRatio = offset.x / size.width

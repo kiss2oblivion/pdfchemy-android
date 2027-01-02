@@ -7,7 +7,6 @@ import com.pdfchemy.app.jail.AppLogger
 import com.pdfchemy.app.jail.FdZipFile
 import com.pdfchemy.app.jail.JailMemory
 import com.pdfchemy.app.jail.JailScratch
-import com.pdfchemy.app.security.BoundedOutputStream
 import com.pdfchemy.app.security.SecurityLimits
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
@@ -16,13 +15,9 @@ import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.font.PDFont
 import com.tom_roush.pdfbox.pdmodel.font.PDType0Font
-import com.tom_roush.pdfbox.pdmodel.graphics.form.PDFormXObject
 import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
-import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
 import com.tom_roush.pdfbox.pdmodel.interactive.action.PDActionURI
 import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotationLink
-import com.tom_roush.pdfbox.text.PDFTextStripper
-import com.tom_roush.pdfbox.text.TextPosition
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -38,7 +33,6 @@ import java.net.URI
 import java.net.URLDecoder
 import java.text.SimpleDateFormat
 import java.util.Date
-import java.util.IdentityHashMap
 import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
@@ -54,17 +48,6 @@ object PdfToEpubEngine {
     private const val MAX_CHAPTER_CHARS = 4_000_000
     private const val MAX_BOOK_TEXT_CHARS = 32_000_000
     private const val MAX_IMAGE_BYTES = 16L * 1024 * 1024
-    private const val MAX_TOTAL_IMAGE_BYTES = 64L * 1024 * 1024
-
-    private data class Glyph(
-        val text: String,
-        val x: Float,
-        val y: Float,
-        val width: Float,
-        val height: Float,
-        val fontSize: Float,
-        val bold: Boolean
-    )
 
     private data class TextLine(
         val text: String,
@@ -82,51 +65,16 @@ object PdfToEpubEngine {
         val fileName: String,
         val mediaType: String,
         val bytes: ByteArray,
-        val width: Int,
-        val height: Int
+        val y: Float, val width: Float, val height: Float
     )
     private data class PageContent(
         val lines: List<TextLine>,
         val images: List<ImageData>
     )
 
-    private class PdfImageCollector {
-        val identities = IdentityHashMap<com.tom_roush.pdfbox.cos.COSBase, ImageData>()
-        private var totalBytes = 0L
-
-        fun collect(page: PDPage): List<ImageData> {
-            val images = mutableListOf<ImageData>()
-            val forms = IdentityHashMap<com.tom_roush.pdfbox.cos.COSBase, Boolean>()
-            fun visit(resources: com.tom_roush.pdfbox.pdmodel.PDResources?, depth: Int) {
-                if (resources == null) return
-                require(depth <= 32) { "PDF form nesting quota exceeded" }
-                for (name in resources.xObjectNames) {
-                    when (val xObject = resources.getXObject(name)) {
-                        is PDImageXObject -> {
-                            val existing = identities[xObject.cosObject]
-                            if (existing != null) {
-                                images.add(existing)
-                            } else {
-                                SecurityLimits.enforceItemCount(identities.size + 1, SecurityLimits.MAX_OUTPUT_FILES, "EPUB images")
-                                val image = encodePdfImage(xObject, identities.size + 1)
-                                totalBytes += image.bytes.size
-                                require(totalBytes <= MAX_TOTAL_IMAGE_BYTES) { "EPUB image quota exceeded" }
-                                identities[xObject.cosObject] = image
-                                images.add(image)
-                            }
-                        }
-                        is PDFormXObject -> if (forms.put(xObject.cosObject, true) == null) visit(xObject.resources, depth + 1)
-                    }
-                }
-            }
-            visit(page.resources, 0)
-            return images
-        }
-    }
-
     private sealed interface EpubBlock {
         data class Text(val value: String, val heading: Int = 0, val href: String? = null) : EpubBlock
-        data class Image(val path: String, val alt: String) : EpubBlock
+        data class Image(val path: String, val alt: String, val size: Pair<Float, Float>? = null) : EpubBlock
         data class Table(val rows: List<List<String>>) : EpubBlock
     }
     private data class Chapter(val title: String, val blocks: MutableList<EpubBlock>)
@@ -135,6 +83,7 @@ object PdfToEpubEngine {
     /** Converts PDF text, outline chapters, external links, and embedded images to reflowable EPUB 3. */
     suspend fun pdfToEpub(
         context: Context,
+        source: android.os.ParcelFileDescriptor,
         inputStream: InputStream,
         outputStream: java.io.OutputStream,
         bookTitle: String = "Untitled E-Book",
@@ -148,15 +97,27 @@ object PdfToEpubEngine {
             val pageCount = document.numberOfPages
             require(pageCount in 1..SecurityLimits.MAX_OUTPUT_FILES) { "PDF page count is outside the EPUB conversion quota" }
             val outlineTitles = readOutlineTitles(document)
-            val imageCollector = PdfImageCollector()
-            val pages = (0 until pageCount).map { pageIndex ->
-                currentCoroutineContext().ensureActive()
-                extractPdfPage(document!!, pageIndex, imageCollector)
+            val job = currentCoroutineContext()
+            val checkActive: () -> Unit = { job.ensureActive() }
+            val pages = VisibleRegions(source, checkActive).use { regions ->
+                val collector = VisiblePageCollector(regions, checkActive, retainVectors = true)
+                val pdf = requireNotNull(document)
+                val graphics = pdf.pages.mapIndexed(collector::collect)
+                graphics.forEach(WordGraphics::requireReadableText)
+                val text = PdfOfficeText.extract(pdf, forWord = true)
+                val bodySize = PdfOfficeText.bodySize(text)
+                pdf.pages.mapIndexed { index, page ->
+                    checkActive()
+                    val item = OfficePageContent(index, OfficePageGeometry.read(page), text[index],
+                        graphics[index], OfficePageContent.Source.NATIVE)
+                    extractPdfPage(page, item, bodySize, collector)
+                }
             }
             val detectedLang = document.documentCatalog.language?.takeIf { it.isNotBlank() }
                 ?: Locale.getDefault().language
             val chapters = buildPdfChapters(pages, outlineTitles, bookTitle)
             val media = pages.flatMap { it.images }.distinctBy { it.fileName }
+            require(6L + chapters.size + media.size <= SecurityLimits.MAX_ARCHIVE_FILE_COUNT) { "EPUB archive limit exceeded" }
             document.close()
             document = null
 
@@ -168,6 +129,8 @@ object PdfToEpubEngine {
             tempFile.delete()
             tempEpubFile = null
             Result.success(true)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
             AppLogger.e("PdfToEpubEngine: Error converting PDF to EPUB", error)
             Result.failure(error)
@@ -181,11 +144,13 @@ object PdfToEpubEngine {
     private fun readOutlineTitles(document: PDDocument): Map<Int, String> {
         val titles = mutableMapOf<Int, String>()
         val outline = document.documentCatalog.documentOutline ?: return emptyMap()
+        var count = 0
+        val seen = java.util.IdentityHashMap<com.tom_roush.pdfbox.cos.COSBase, Boolean>()
         fun collect(node: com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineNode, depth: Int) {
             require(depth <= 64) { "PDF outline nesting quota exceeded" }
             var current = node.firstChild
-            var count = 0
             while (current != null) {
+                require(seen.put(current.cosObject, true) == null) { "Cyclic PDF outline" }
                 require(++count <= SecurityLimits.MAX_BOOKMARKS) { "PDF outline entry quota exceeded" }
                 val page = (current.destination as? com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.destination.PDPageDestination)
                     ?.retrievePageNumber() ?: -1
@@ -199,102 +164,62 @@ object PdfToEpubEngine {
         return titles
     }
 
-    private fun extractPdfPage(document: PDDocument, pageIndex: Int, imageCollector: PdfImageCollector): PageContent {
-        val page = document.getPage(pageIndex)
-        val glyphs = mutableListOf<Glyph>()
-        val stripper = object : PDFTextStripper() {
-            override fun processTextPosition(text: TextPosition) {
-                val value = text.unicode
-                if (!value.isNullOrEmpty()) {
-                    val fontSize = text.fontSizeInPt.takeIf { it.isFinite() && it > 0f }
-                        ?: text.heightDir.takeIf { it.isFinite() && it > 0f } ?: 11f
-                    glyphs.add(Glyph(
-                        value,
-                        text.xDirAdj,
-                        text.yDirAdj,
-                        text.widthDirAdj,
-                        text.heightDir,
-                        fontSize,
-                        text.font?.name?.contains("bold", ignoreCase = true) == true
-                    ))
-                }
-                super.processTextPosition(text)
-            }
-        }
-        stripper.startPage = pageIndex + 1
-        stripper.endPage = pageIndex + 1
-        stripper.writeText(document, java.io.StringWriter())
-
-        val lines = mutableListOf<MutableList<Glyph>>()
-        for (glyph in glyphs.sortedWith(compareBy({ it.y }, { it.x }))) {
-            val line = lines.lastOrNull()
-            val referenceY = line?.firstOrNull()?.y
-            if (line == null || referenceY == null || abs(glyph.y - referenceY) > maxOf(2f, glyph.height * 0.45f)) {
-                lines.add(mutableListOf(glyph))
-            } else {
-                line.add(glyph)
-            }
-        }
+    private fun extractPdfPage(
+        page: PDPage,
+        item: OfficePageContent,
+        bodySize: Int,
+        collector: VisiblePageCollector
+    ): PageContent {
+        val size = item.geometry
         val links = page.annotations.mapNotNull { annotation ->
             val link = annotation as? PDAnnotationLink ?: return@mapNotNull null
+            if (link.isInvisible || link.isHidden || link.isNoView || link.isToggleNoView) return@mapNotNull null
             val uri = (link.action as? PDActionURI)?.uri?.let(::safeExternalLink) ?: return@mapNotNull null
             link.rectangle?.let { LinkContent(uri, it) }
         }
-        val pageHeight = page.cropBox.height
-        val textLines = lines.mapNotNull { lineGlyphs ->
-            val sorted = lineGlyphs.sortedBy { it.x }
-            val content = StringBuilder()
-            var previous: Glyph? = null
-            for (glyph in sorted) {
-                val prior = previous
-                if (prior != null && !content.endsWith(' ') && !glyph.text.startsWith(' ') &&
-                    glyph.x - (prior.x + prior.width) > maxOf(1f, prior.fontSize * 0.16f)
-                ) content.append(' ')
-                content.append(glyph.text)
-                previous = glyph
+        val pictureOnly = size.rotation != 0 || item.graphics.composite &&
+            item.graphics.images.isEmpty() && item.graphics.frames.isEmpty()
+        require(!pictureOnly || links.isEmpty()) { "Cannot align links on this illustrated or rotated page" }
+        val graphics = if (pictureOnly) collector.displayPage(item.index, size)
+            else collector.withArtwork(item.index, size, item.text, item.graphics, bodySize)
+        val images = graphics.images.map { drawing ->
+            val part = drawing.media
+            ImageData(part.name, if (part.name.endsWith(".png")) "image/png" else "image/jpeg",
+                part.bytes, drawing.bounds.top, drawing.bounds.width() * size.unit, drawing.bounds.height() * size.unit)
+        }.sortedBy { it.y }
+        if (pictureOnly) return PageContent(emptyList(), images)
+
+        // Preserve the text stripper’s Unicode normalization. Column paragraphs
+        // flow down each column. Ruled table cells keep row-major order.
+        val ordered = mutableListOf<PdfOfficeText.Line>()
+        for (block in WordLayout.blocks(item.text, graphics.images, bodySize, graphics.frames)) {
+            when (block) {
+                is WordLayout.Text -> ordered.addAll(block.paragraph.sourceLines)
+                is WordLayout.Columns -> for (column in block.columns) for (paragraph in column) {
+                    ordered.addAll(paragraph.sourceLines)
+                }
+                is WordLayout.Grid -> for (row in block.rows) for (cell in row) ordered.addAll(cell)
+                is WordLayout.Drawing -> Unit
             }
-            val value = content.toString().replace(Regex("\\s+"), " ").trim()
-            if (value.isEmpty()) return@mapNotNull null
-            val first = sorted.first()
-            val last = sorted.last()
-            val top = sorted.minOf { it.y }
-            val bottom = sorted.maxOf { it.y + it.height }
-            val left = first.x
-            val right = last.x + last.width
+        }
+        check(ordered.size == item.text.lines.size) { "Incomplete reading order" }
+        require(links.size <= SecurityLimits.MAX_BOOKMARKS && links.size.toLong() * ordered.size <= 2_000_000L)
+        val lines = ordered.map { line ->
+            val value = line.runs.joinToString("") { it.text }.trim()
+            val top = line.baseline - line.points
+            val bottom = line.baseline + line.points * .2f
             val href = links.firstOrNull { link ->
                 val rect = link.rectangle
-                val linkTop = pageHeight - rect.upperRightY
-                val linkBottom = pageHeight - rect.lowerLeftY
-                right >= rect.lowerLeftX - 2f && left <= rect.upperRightX + 2f &&
+                val linkTop = size.height + size.cropBottom - rect.upperRightY
+                val linkBottom = size.height + size.cropBottom - rect.lowerLeftY
+                line.right >= rect.lowerLeftX - size.cropLeft - 2f &&
+                    line.left <= rect.upperRightX - size.cropLeft + 2f &&
                     bottom >= linkTop - 2f && top <= linkBottom + 2f
             }?.uri
-            val nonBlank = sorted.filter { it.text.isNotBlank() }
-            TextLine(
-                value,
-                left,
-                top,
-                right - left,
-                bottom - top,
-                nonBlank.maxOfOrNull { it.fontSize } ?: 11f,
-                nonBlank.count { it.bold } * 2 >= nonBlank.size.coerceAtLeast(1),
-                href
-            )
+            val bold = line.runs.filter { it.style.bold }.sumOf { it.text.length } * 2 >= line.characterCount
+            TextLine(value, line.left, top, line.right - line.left, bottom - top, line.points, bold, href)
         }
-        return PageContent(textLines, imageCollector.collect(page))
-    }
-
-    private fun encodePdfImage(image: PDImageXObject, number: Int): ImageData {
-        val bitmap = SafePdfImage.decode(image)
-        try {
-            val png = bitmap.hasAlpha()
-            val output = ByteArrayOutputStream()
-            check(bitmap.compress(if (png) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, 92,
-                BoundedOutputStream(output, MAX_IMAGE_BYTES))) { "Could not encode PDF image" }
-            return ImageData("image_$number.${if (png) "png" else "jpg"}",
-                if (png) "image/png" else "image/jpeg", output.toByteArray(), bitmap.width, bitmap.height)
-        } finally {
-            bitmap.recycle()
-        }
+        return PageContent(lines, images)
     }
 
     private fun buildPdfChapters(
@@ -310,7 +235,17 @@ object PdfToEpubEngine {
             }
             val chapter = chapters.last()
             var previousLine: TextLine? = null
+            var imageIndex = 0
+            fun placeImages(untilY: Float) {
+                while (imageIndex < page.images.size && page.images[imageIndex].y <= untilY) {
+                    val image = page.images[imageIndex++]
+                    chapter.blocks.add(EpubBlock.Image("images/${image.fileName}",
+                        "Image from PDF page ${pageIndex + 1}", image.width to image.height))
+                    previousLine = null
+                }
+            }
             for (line in page.lines) {
+                placeImages(line.y)
                 val heading = when {
                     line.text.length <= 180 && line.fontSize >= bodySize * 1.6f -> 1
                     line.text.length <= 180 && line.fontSize >= bodySize * 1.25f -> 2
@@ -321,7 +256,8 @@ object PdfToEpubEngine {
                 val last = chapter.blocks.lastOrNull()
                 val canMerge = heading == 0 && previous != null && last is EpubBlock.Text && last.heading == 0 &&
                     last.href == line.href && abs(line.x - previous.x) <= bodySize * 2 &&
-                    line.y - previous.y <= bodySize * 2.2f
+                    line.y > previous.y && line.y - previous.y <= bodySize * 2.2f &&
+                    last.value.length + line.text.length <= 8192
                 if (canMerge) {
                     chapter.blocks[chapter.blocks.lastIndex] = EpubBlock.Text("${last.value} ${line.text}", href = line.href)
                 } else {
@@ -329,10 +265,7 @@ object PdfToEpubEngine {
                 }
                 previousLine = line
             }
-            for (image in page.images) {
-                chapter.blocks.add(EpubBlock.Image("images/${image.fileName}", "Image from PDF page ${pageIndex + 1}"))
-            }
-            previousLine = null
+            placeImages(Float.POSITIVE_INFINITY)
         }
         return chapters.ifEmpty { listOf(Chapter(bookTitle, mutableListOf())) }
     }
@@ -403,9 +336,15 @@ $body
             val tag = if (block.heading in 1..6) "h${block.heading}" else "p"
             val value = block.href?.let { """<a href="${escapeHtml(it)}">${escapeHtml(block.value)}</a>""" }
                 ?: escapeHtml(block.value)
-            "<$tag>$value</$tag>"
+            val direction = if (java.text.Bidi.requiresBidi(block.value.toCharArray(), 0, block.value.length)) {
+                if (java.text.Bidi(block.value, java.text.Bidi.DIRECTION_DEFAULT_LEFT_TO_RIGHT).baseIsLeftToRight()) "" else " dir=\"rtl\""
+            } else ""
+            "<$tag$direction>$value</$tag>"
         }
-        is EpubBlock.Image -> """<figure><img src="${escapeHtml(block.path)}" alt="${escapeHtml(block.alt)}"/><figcaption>${escapeHtml(block.alt)}</figcaption></figure>"""
+        is EpubBlock.Image -> {
+            val size = block.size?.let { (w, h) -> """ style="width:${w}pt;aspect-ratio:$w/$h"""" }.orEmpty()
+            """<figure><img src="${escapeHtml(block.path)}" alt="${escapeHtml(block.alt)}"$size/><figcaption>${escapeHtml(block.alt)}</figcaption></figure>"""
+        }
         is EpubBlock.Table -> "<table>${block.rows.joinToString("") { row -> "<tr>${row.joinToString("") { "<td>${escapeHtml(it)}</td>" }}</tr>" }}</table>"
     }
 

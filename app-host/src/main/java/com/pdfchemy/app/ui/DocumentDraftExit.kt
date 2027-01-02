@@ -18,11 +18,13 @@ import com.pdfchemy.app.R
 internal enum class DraftExit { BACK, OPEN_FILE }
 
 internal class DocumentDraftExit {
-    private var prompt by mutableStateOf<DraftExit?>(null)
+    private class Prompt(val action: DraftExit)
+    private var prompt by mutableStateOf<Prompt?>(null)
     private var afterSave: DraftExit? = null
 
     fun request(action: DraftExit, dirty: Boolean, proceed: (DraftExit) -> Unit) {
-        if (dirty) prompt = action else proceed(action)
+        if (prompt != null || afterSave != null) return
+        if (dirty) prompt = Prompt(action) else proceed(action)
     }
 
     fun finishSave(success: Boolean): DraftExit? {
@@ -33,25 +35,30 @@ internal class DocumentDraftExit {
 
     @Composable
     fun Confirm(onSave: () -> Unit, proceed: (DraftExit) -> Unit) {
-        val action = prompt ?: return
+        val current = prompt ?: return
+        fun consume(): Boolean {
+            if (prompt !== current) return false
+            prompt = null
+            return true
+        }
         AlertDialog(
-            onDismissRequest = { prompt = null },
+            onDismissRequest = { consume() },
             title = { Text(stringResource(R.string.dialog_unsaved_title)) },
             text = { Text(stringResource(R.string.dialog_unsaved_message)) },
             confirmButton = {
                 Button(onClick = {
-                    prompt = null
-                    afterSave = action
-                    onSave()
+                    if (consume()) {
+                        afterSave = current.action
+                        onSave()
+                    }
                 }) { Text(stringResource(R.string.dialog_unsaved_save)) }
             },
             dismissButton = {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = {
-                        prompt = null
-                        proceed(action)
+                        if (consume()) proceed(current.action)
                     }) { Text(stringResource(R.string.dialog_unsaved_discard), color = MaterialTheme.colorScheme.error) }
-                    TextButton(onClick = { prompt = null }) { Text(stringResource(R.string.dialog_unsaved_continue)) }
+                    TextButton(onClick = { consume() }) { Text(stringResource(R.string.dialog_unsaved_continue)) }
                 }
             }
         )

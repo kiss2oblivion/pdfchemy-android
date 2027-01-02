@@ -38,8 +38,11 @@
     <string name="visual_diff_preview_unavailable">미리보기를 사용할 수 없습니다.</string>
     <string name="compare_inconclusive_count">시각적 비교가 불가능한 페이지 수: %1$d</string>
     <string name="banner_office_exporter_desc">기기에서 PDF를 Word, Excel 또는 PowerPoint로 변환합니다.</string>
-    <string name="info_word_export">제목, 단락, 굵은 글자, 이미지와 페이지 크기를 Word(.docx)로 내보냅니다. 복잡한 레이아웃과 스타일은 달라질 수 있습니다.</string>
-    <string name="info_excel_export">페이지별로 Excel(.xlsx) 시트를 만들고 셀 위치와 인식된 숫자를 유지합니다. 병합된 셀과 복잡한 서식은 유지되지 않습니다.</string>
+    <string name="info_word_export">편집 가능한 텍스트, 간단한 표와 이미지를 Word로 내보냅니다. 레이아웃은 달라질 수 있습니다. OCR은 전체 페이지 스캔을 인식한 텍스트로 바꿉니다. 스캔 이미지를 유지하려면 OCR을 끄세요.</string>
+    <string name="info_word_page_images">PDF 각 페이지를 그림으로 Word에 삽입합니다. 텍스트와 도형은 개별적으로 편집할 수 없습니다. 큰 페이지에서는 세부 사항이 흐려질 수 있습니다.</string>
+    <string name="pptx_include_images">그림 포함</string>
+    <string name="info_pptx_hybrid">가능한 경우 편집할 수 있는 텍스트와 개별 그림을 유지합니다. 스캔, 회전된 페이지, 벡터 그래픽 또는 겹치는 텍스트가 있으면 페이지 전체가 하나의 이미지로 표시될 수 있습니다.</string>
+    <string name="info_excel_export">페이지마다 시트를 만듭니다. 표 테두리가 선명하면 병합된 셀이 유지될 수 있습니다. 열과 값, 서식을 확인하세요.</string>
     <string name="info_pptx_export">각 페이지를 PowerPoint(.pptx) 슬라이드에 이미지로 넣습니다. 텍스트와 개체는 편집할 수 없습니다.</string>
     <string name="pptx_page_images">페이지 이미지</string>
     <string name="pptx_editable_text">편집 가능한 텍스트</string>
@@ -80,6 +83,8 @@
     <string name="linearize_header_inconsistent">불일치</string>
     <string name="linearize_header_missing">없음</string>
     <string name="ocr_info_body">선택한 페이지 중 읽을 수 있는 텍스트가 없는 곳에 보이지 않는 텍스트를 추가합니다. 원본을 유지하며 내장 오프라인 모델을 사용합니다.</string>
+    <string name="ocr_include_mixed">혼합 페이지 포함</string>
+    <string name="ocr_mixed_body">기존 텍스트 영역 밖에 보이는 글자를 기기에서 인식합니다. 이전 OCR은 유지되며 작거나 겹치는 단어는 누락될 수 있습니다.</string>
     <string name="ocr_page_range_label">OCR 대상 페이지</string>
     <string name="ocr_page_range_hint">전체는 비워 두거나 1-3, 5처럼 범위를 입력하세요</string>
     <string name="ocr_quality_label">OCR 렌더링 품질</string>
@@ -87,4 +92,6 @@
     <string name="saved_scans_title">저장한 스캔</string>
     <string name="saved_scans_description">스캐너로 저장한 PDF 열기</string>
     <string name="saved_scans_empty">이 기기에 저장한 스캔이 없습니다.</string>
+    <string name="scan_rename">이름 바꾸기</string>
+    <string name="scan_confirm_delete">이 비공개 스캔을 삭제할까요?</string>
 </resources>

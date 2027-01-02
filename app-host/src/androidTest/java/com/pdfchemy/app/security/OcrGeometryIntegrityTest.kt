@@ -137,6 +137,169 @@ class OcrGeometryIntegrityTest {
         }
     }
 
+    @Test fun hybridKeepsDigitalHeaderAndExistingOcrWithoutDuplicatingWords() = runBlocking<Unit> {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        PDFBoxResourceLoader.init(context)
+        val files = List(4) { File.createTempFile("ocr_mixed_", ".pdf", context.cacheDir) }
+        val (source, normal, hybrid, again) = files
+        val scan = Bitmap.createBitmap(1200, 800, Bitmap.Config.ARGB_8888)
+        try {
+            Canvas(scan).apply {
+                drawColor(Color.WHITE)
+                drawText("LOCAL DOCUMENT", 75f, 420f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.BLACK
+                    textSize = 92f
+                    typeface = Typeface.DEFAULT_BOLD
+                })
+            }
+            PDDocument().use { document ->
+                val picture = JPEGFactory.createFromImage(document, scan, .98f)
+                val page = PDPage(PDRectangle(660f, 500f)).apply { cropBox = PDRectangle(25f, 40f, 600f, 400f) }
+                document.addPage(page)
+                PDPageContentStream(document, page).use { stream ->
+                    stream.drawImage(picture, 25f, 40f, 600f, 400f)
+                    stream.beginText()
+                    stream.setFont(com.tom_roush.pdfbox.pdmodel.font.PDType1Font.HELVETICA_BOLD, 26f)
+                    stream.newLineAtOffset(58f, 380f)
+                    stream.showText("DIGITAL HEADER")
+                    stream.endText()
+                }
+                document.addPage(PDPage())
+                val unselected = PDPage(PDRectangle(600f, 400f))
+                document.addPage(unselected)
+                PDPageContentStream(document, unselected).use { it.drawImage(picture, 0f, 0f, 600f, 400f) }
+                document.save(source)
+            }
+            val original = source.readBytes()
+            suspend fun recognize(input: File, output: File, mixed: Boolean) = PdfGateway.executeOcr(
+                context, Uri.fromFile(input), Uri.fromFile(output),
+                com.pdfchemy.app.jail.OcrOptions(pageRange = "1-2", includeMixedPages = mixed, renderScale = 3f)
+            ) {}
+            fun text(file: File) = PDDocument.load(file).use { PDFTextStripper().getText(it).uppercase() }
+            assertEquals("ENS", recognize(source, normal, false).pageResults)
+            assertFalse(text(normal).contains("LOCAL"))
+            assertEquals("ANS", recognize(source, hybrid, true).pageResults)
+            assertEquals("ENS", recognize(hybrid, again, true).pageResults)
+            assertArrayEquals(original, source.readBytes())
+            fun raster(file: File, index: Int) = PdfRenderer(
+                ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+            ).use { renderer ->
+                renderer.openPage(index).use { page ->
+                    Bitmap.createBitmap(page.width, page.height, Bitmap.Config.ARGB_8888).also {
+                        it.eraseColor(Color.WHITE)
+                        page.render(it, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    }
+                }
+            }
+            for (file in listOf(hybrid, again)) {
+                val words = text(file)
+                for (key in listOf("DIGITAL", "HEADER", "LOCAL", "DOCUMENT")) {
+                    assertEquals(key, 1, Regex(key).findAll(words).count())
+                }
+                for (index in 0..2) {
+                    val before = raster(source, index)
+                    val after = raster(file, index)
+                    try { assertTrue("Visual change on page $index", before.sameAs(after)) }
+                    finally { before.recycle(); after.recycle() }
+                }
+            }
+        } finally {
+            scan.recycle()
+            files.forEach { it.delete() }
+        }
+    }
+
+    @Test fun ocrDoesNotRecoverPixelsOutsideTheCrop() = runBlocking<Unit> {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        PDFBoxResourceLoader.init(context)
+        val input = File.createTempFile("ocr_crop_", ".pdf", context.cacheDir)
+        val output = File.createTempFile("ocr_crop_", ".pdf", context.cacheDir)
+        val bitmap = Bitmap.createBitmap(1200, 1000, Bitmap.Config.ARGB_8888)
+        try {
+            val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.BLACK
+                textSize = 84f
+                typeface = Typeface.DEFAULT_BOLD
+            }
+            Canvas(bitmap).apply {
+                drawColor(Color.WHITE)
+                drawText("LOCAL VISIBLE", 120f, 530f, ink)
+                drawText("SECRET OUTSIDE", 120f, 925f, ink)
+            }
+            PDDocument().use { document ->
+                val page = PDPage(PDRectangle(600f, 500f)).apply {
+                    cropBox = PDRectangle(0f, 100f, 600f, 400f)
+                }
+                document.addPage(page)
+                PDPageContentStream(document, page).use { cs ->
+                    cs.drawImage(JPEGFactory.createFromImage(document, bitmap, .98f), 0f, 0f, 600f, 500f)
+                }
+                document.save(input)
+            }
+            val original = input.readBytes()
+            val result = PdfGateway.executeOcr(context, Uri.fromFile(input), Uri.fromFile(output),
+                com.pdfchemy.app.jail.OcrOptions()) {}
+            assertArrayEquals(original, input.readBytes())
+            assertEquals("A", result.pageResults)
+            val words = PDDocument.load(output).use { PDFTextStripper().getText(it).uppercase() }
+            assertTrue(words.contains("LOCAL") && words.contains("VISIBLE"))
+            assertFalse("Search layer contains cropped text", words.contains("SECRET") || words.contains("OUTSIDE"))
+        } finally {
+            bitmap.recycle()
+            input.delete()
+            output.delete()
+        }
+    }
+
+    @Test fun highDetailOcrFindsSmallTextAboveAndBelowTheBandBoundary() = runBlocking<Unit> {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        PDFBoxResourceLoader.init(context)
+        val source = File.createTempFile("fine_print_", ".pdf", context.cacheDir)
+        val output = File.createTempFile("fine_print_", ".pdf", context.cacheDir)
+        val scan = Bitmap.createBitmap(900, 3300, Bitmap.Config.ARGB_8888)
+        try {
+            Canvas(scan).apply {
+                drawColor(Color.WHITE)
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.BLACK
+                    textSize = 32f
+                    typeface = Typeface.DEFAULT_BOLD
+                }
+                for ((i, word) in listOf("FIRST", "SECOND", "THIRD").withIndex()) {
+                    val y = listOf(640f, 2045f, 2700f)[i]
+                    drawText("$word DOCUMENT REPORT", 60f, y, paint)
+                    drawText("LOCAL SAMPLE RECORD", 60f, y + 44f, paint)
+                }
+            }
+            PDDocument().use { document ->
+                val page = PDPage(PDRectangle(300f, 1100f))
+                document.addPage(page)
+                val image = JPEGFactory.createFromImage(document, scan, .99f)
+                PDPageContentStream(document, page).use { it.drawImage(image, 0f, 0f, 300f, 1100f) }
+                document.save(source)
+            }
+            val result = PdfGateway.executeOcr(context, Uri.fromFile(source), Uri.fromFile(output),
+                com.pdfchemy.app.jail.OcrOptions(renderScale = 3f)) {}
+            assertEquals("A", result.pageResults)
+            PDDocument.load(output).use { document ->
+                val extractor = object : PDFTextStripper() {
+                    val baselines = mutableListOf<Float>()
+                    override fun processTextPosition(text: com.tom_roush.pdfbox.text.TextPosition) {
+                        baselines.add(text.y)
+                        super.processTextPosition(text)
+                    }
+                }
+                val text = extractor.getText(document).uppercase()
+                for (word in listOf("FIRST", "SECOND", "THIRD")) {
+                    assertEquals(word, 1, Regex(word).findAll(text).count())
+                }
+                for (y in listOf(640f, 2045f, 2700f)) {
+                    assertTrue(extractor.baselines.any { kotlin.math.abs(it - y / 3f) < 6f })
+                }
+            }
+        } finally { scan.recycle(); source.delete(); output.delete() }
+    }
+
     @Test fun actualOcrExportPreservesFractionalBoxesCropRotationAndPixels() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         PDFBoxResourceLoader.init(context)

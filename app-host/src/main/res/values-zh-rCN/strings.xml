@@ -463,9 +463,10 @@
 <string name="select_pdf_for_ocr">选择 PDF 文档</string>
 <string name="ocr_processing_generic">正在分析并识别文字…</string>
 <string name="action_create_searchable_pdf">生成可搜索 PDF</string>
-<string name="title_ocr_success">可搜索 PDF 生成成功！</string>
-<string name="desc_ocr_success">已注入透明文字层，您现在可以随时搜索和复制文字。</string>
+<string name="title_ocr_success">已保存 OCR 副本</string>
+<string name="desc_ocr_success">已添加文字  %1$d\n仅有原文本  %2$d\n未检测到文字  %3$d\n未选中  %4$d</string>
 <string name="error_ocr_failed">OCR 文字识别失败。</string>
+<string name="error_ocr_page">OCR 在第 %1$d 页停止。未保存副本。\n失败  %2$d\n未处理  %3$d\n已识别文字  %4$d\n已有文字  %5$d\n未检测到文字  %6$d\n未选中  %7$d</string>
 <string name="history_searchable_ocr_pdf">OCR 可搜索 PDF</string>
 <string name="tool_redact">脱敏</string>
 <string name="menu_reflow_reader">舒适阅读模式与目录</string>
@@ -1077,7 +1078,7 @@
     <string name="error_storage_recovery">The output could not be saved. Free some storage or choose another folder, then try again.</string>
     <string name="error_password_recovery">This PDF requires a password. Unlock it with the correct password before continuing.</string>
     <string name="redaction_preview_patterns">Find and review selected patterns</string>
-    <string name="ocr_pages_completed">Recognized %1$d of %2$d pages</string>
+    <string name="ocr_pages_completed">已处理 %1$d 页，共 %2$d 页</string>
     <string name="ocr_saving_pdf">Saving searchable PDF…</string>
     <string name="table_extractor_error_save">保存 CSV 文件失败。</string>
     <string name="table_extractor_error_extract">从文档中提取表格数据失败。</string>

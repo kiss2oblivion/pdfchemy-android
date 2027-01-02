@@ -470,9 +470,10 @@
 <string name="select_pdf_for_ocr">Selecionar Documento PDF</string>
 <string name="ocr_processing_generic">A analisar e reconhecer texto…</string>
 <string name="action_create_searchable_pdf">Gerar PDF Pesquisável</string>
-<string name="title_ocr_success">PDF Pesquisável Criado!</string>
-<string name="desc_ocr_success">Camada de texto invisível inserida para pesquisa completa de palavras.</string>
+<string name="title_ocr_success">Cópia OCR guardada</string>
+<string name="desc_ocr_success">Texto adicionado  %1$d\nSó texto existente  %2$d\nSem texto detetado  %3$d\nFora da seleção  %4$d</string>
 <string name="error_ocr_failed">Falha no reconhecimento OCR.</string>
+<string name="error_ocr_page">O OCR parou na página %1$d. Nenhuma cópia foi guardada.\nCom falha  %2$d\nPor processar  %3$d\nTexto reconhecido  %4$d\nTexto existente  %5$d\nSem texto detetado  %6$d\nFora da seleção  %7$d</string>
 <string name="history_searchable_ocr_pdf">PDF OCR Pesquisável</string>
 <string name="tool_redact">Ocultar</string>
 <string name="menu_reflow_reader">Leitor Fluido e Marcadores</string>
@@ -1082,7 +1083,7 @@
     <string name="error_storage_recovery">The output could not be saved. Free some storage or choose another folder, then try again.</string>
     <string name="error_password_recovery">This PDF requires a password. Unlock it with the correct password before continuing.</string>
     <string name="redaction_preview_patterns">Find and review selected patterns</string>
-    <string name="ocr_pages_completed">Recognized %1$d of %2$d pages</string>
+    <string name="ocr_pages_completed">Páginas processadas  %1$d de %2$d</string>
     <string name="ocr_saving_pdf">Saving searchable PDF…</string>
     <string name="table_extractor_error_save">Falha ao salvar o arquivo CSV.</string>
     <string name="table_extractor_error_extract">Falha ao extrair dados de tabela do documento.</string>

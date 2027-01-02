@@ -8,7 +8,8 @@ import org.json.JSONObject
 data class OcrOptions(
     val language: String = DEFAULT_LANGUAGE,
     val pageRange: String = "",
-    val renderScale: Float = DEFAULT_RENDER_SCALE
+    val renderScale: Float = DEFAULT_RENDER_SCALE,
+    val includeMixedPages: Boolean = false
 ) {
     init {
         require(language in SUPPORTED_LANGUAGES) { "Unsupported OCR language" }
@@ -41,13 +42,14 @@ data class OcrOptions(
         .put("language", language)
         .put("pageRange", pageRange)
         .put("renderScale", renderScale.toDouble())
+        .put("includeMixedPages", includeMixedPages)
         .toString()
 
     companion object {
         const val DEFAULT_LANGUAGE = "eng"
         const val DEFAULT_RENDER_SCALE = 2f
         val SUPPORTED_LANGUAGES: Set<String> = OcrLanguage.entries.map(OcrLanguage::model).toSet()
-        val ALLOWED_RENDER_SCALES = setOf(1f, 1.5f, 2f)
+        val ALLOWED_RENDER_SCALES = setOf(1f, 1.5f, 2f, 3f)
 
         fun fromJson(paramsJson: String): OcrOptions {
             SecurityLimits.enforceStringLength(paramsJson, SecurityLimits.MAX_PARAMS_JSON_BYTES, "OCR request")
@@ -55,7 +57,10 @@ data class OcrOptions(
             return OcrOptions(
                 language = json.optString("language", DEFAULT_LANGUAGE),
                 pageRange = json.optString("pageRange", ""),
-                renderScale = json.optDouble("renderScale", DEFAULT_RENDER_SCALE.toDouble()).toFloat()
+                renderScale = json.optDouble("renderScale", DEFAULT_RENDER_SCALE.toDouble()).toFloat(),
+                includeMixedPages = if (json.has("includeMixedPages")) {
+                    requireNotNull(json.get("includeMixedPages") as? Boolean) { "Invalid OCR mode" }
+                } else false
             )
         }
     }

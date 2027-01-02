@@ -5,6 +5,9 @@ import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -64,7 +67,7 @@ import com.pdfchemy.app.utils.ResourceTransferOwner
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 internal fun ReaderNavigationSheet(
     savedPages: Set<Int>,
@@ -83,7 +86,10 @@ internal fun ReaderNavigationSheet(
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxWidth().heightIn(max = LocalConfiguration.current.screenHeightDp.dp * 0.70f),
-            contentPadding = PaddingValues(bottom = 16.dp)
+            // The modal window extends under the system bar even when the Reader is immersive.
+            contentPadding = PaddingValues(
+                bottom = 16.dp + WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding()
+            )
         ) {
             item {
                 Text(

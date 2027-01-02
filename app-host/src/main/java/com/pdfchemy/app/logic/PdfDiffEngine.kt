@@ -19,11 +19,13 @@ data class PageDiffResult(
     val doc2PageIndex: Int? = pageIndex,
     val alignmentLabel: String = "",
     val textShownAsBlock: Boolean = false,
+    val geometryChanged: Boolean = false,
+    val reordered: Boolean = false,
     val visualDiffStatus: VisualDiffStatus = if (diffPercent == 0f) VisualDiffStatus.IDENTICAL else VisualDiffStatus.DIFFERENT
 ) {
     fun isIdentical(): Boolean = visualDiffStatus == VisualDiffStatus.IDENTICAL && !isModified()
 
-    fun isModified(): Boolean = visualDiffStatus == VisualDiffStatus.DIFFERENT ||
+    fun isModified(): Boolean = geometryChanged || reordered || visualDiffStatus == VisualDiffStatus.DIFFERENT ||
         textAddedLines.isNotEmpty() || textRemovedLines.isNotEmpty() ||
         doc1PageIndex == null || doc2PageIndex == null
 }
@@ -47,7 +49,8 @@ object PdfDiffEngine {
     data class PageAlignment(
         val doc1PageIndex: Int?,
         val doc2PageIndex: Int?,
-        val similarity: Float
+        val similarity: Float,
+        val reordered: Boolean = false
     )
 
     internal data class VisualDiffResult(
@@ -56,7 +59,7 @@ object PdfDiffEngine {
         val status: VisualDiffStatus
     )
 
-    const val MAX_PAGES_PER_DOCUMENT = 32
+    const val MAX_PAGES_PER_DOCUMENT = ComparePagesContract.MAX_PAGES
     private const val PREVIEW_BUDGET_BYTES = 40L * 1024 * 1024
     internal class ComparisonRangeTooLarge : IllegalArgumentException()
     internal class InvalidPageRange(val documentNumber: Int, val pageCount: Int) : IllegalArgumentException()
@@ -98,28 +101,44 @@ object PdfDiffEngine {
                 throw ComparisonRangeTooLarge()
             }
 
-            suspend fun readSelectedText(uri: Uri, pages: IntRange): List<String> =
-                JailEngineBridge.callTyped<TextPagesContract>(
-                    context, "TEXT_PAGES", uri, null,
+            suspend fun readSelected(uri: Uri, pages: IntRange) =
+                JailEngineBridge.callTyped<ComparePagesContract>(
+                    context, "COMPARE_PAGES", uri, null,
                     params = mapOf("firstPage" to pages.first + 1, "lastPage" to pages.last + 1)
-                ).pages.also { check(it.size == pages.count()) { "Page text count changed during comparison" } }
+                ).also { check(it.firstPage == pages.first + 1 && it.pages.size == pages.count()) }
 
-            val texts1 = readSelectedText(first.uri, selected1)
-            val texts2 = readSelectedText(second.uri, selected2)
-
+            val a = readSelected(first.uri, selected1)
+            val b = readSelected(second.uri, selected2)
+            val texts1 = a.pages
+            val texts2 = b.pages
             val comparisonContext = kotlinx.coroutines.currentCoroutineContext()
-            val alignments = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                alignPagesChecked(texts1, texts2) { comparisonContext.ensureActive() }
-            }
-            suspend fun renderPage(uri: Uri, page: Int): Bitmap? =
+            suspend fun renderPage(uri: Uri, page: Int, width: Int): Bitmap? =
                 try {
-                    PdfEditor.renderPageBitmap(context, uri, page, 720)
+                    PdfEditor.renderPageBitmap(context, uri, page, width)
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
                     null
                 }
 
+            val repeated = CompareSampling.repeatedText(texts1, texts2)
+            suspend fun samples(uri: Uri, selected: IntRange, texts: List<String>) = texts.mapIndexed { i, text ->
+                comparisonContext.ensureActive()
+                if (text.isNotBlank() && text.trim() !in repeated) null else {
+                    val thumb = renderPage(uri, selected.first + i, CompareSampling.FINGERPRINT_WIDTH)
+                    try {
+                        thumb?.let { CompareSampling.fingerprint(it) { comparisonContext.ensureActive() } }
+                    } finally {
+                        thumb?.recycle()
+                    }
+                }
+            }
+
+            val alignments = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                val scans1 = samples(first.uri, selected1, texts1)
+                val scans2 = samples(second.uri, selected2, texts2)
+                alignPagesChecked(texts1, texts2, scans1, scans2) { comparisonContext.ensureActive() }
+            }
             var previewBytes = 0L
             for ((idx, pair) in alignments.withIndex()) {
                 comparisonContext.ensureActive()
@@ -128,16 +147,27 @@ object PdfDiffEngine {
                 var bmp1: Bitmap? = null
                 var bmp2: Bitmap? = null
                 try {
-                    bmp1 = p1?.let { renderPage(first.uri, it) }
-                    bmp2 = p2?.let { renderPage(second.uri, it) }
+                    val g1 = pair.doc1PageIndex?.let(a.geometry::get)
+                    val g2 = pair.doc2PageIndex?.let(b.geometry::get)
+                    val geometryChanged = g1 != null && g2 != null && CompareSampling.changed(g1, g2)
+                    bmp1 = p1?.let { renderPage(first.uri, it, CompareSampling.targetWidth(requireNotNull(g1))) }
+                    bmp2 = p2?.let { renderPage(second.uri, it, CompareSampling.targetWidth(requireNotNull(g2))) }
 
                     val lines1 = if (p1 != null) texts1.getOrNull(p1 - selected1.first)?.lines()?.map(String::trim)?.filter(String::isNotBlank).orEmpty() else emptyList()
                     val lines2 = if (p2 != null) texts2.getOrNull(p2 - selected2.first)?.lines()?.map(String::trim)?.filter(String::isNotBlank).orEmpty() else emptyList()
 
                     val textDiff = computeLineDiff(lines1, lines2) { comparisonContext.ensureActive() }
                     val visual = when {
-                        bmp1 != null && bmp2 != null ->
-                            generateVisualDiff(bmp1, bmp2) { comparisonContext.ensureActive() }
+                        bmp1 != null && bmp2 != null -> {
+                            val result = generateVisualDiff(bmp1, bmp2) { comparisonContext.ensureActive() }
+                            if (result.status == VisualDiffStatus.IDENTICAL &&
+                                (!CompareSampling.sufficient(requireNotNull(g1), bmp1.width, bmp1.height) ||
+                                    !CompareSampling.sufficient(requireNotNull(g2), bmp2.width, bmp2.height))) {
+                                result.bitmap?.recycle()
+                                VisualDiffResult(0f, null, VisualDiffStatus.UNKNOWN)
+                            } else result
+                        }
+                        bmp1 == null && bmp2 == null -> VisualDiffResult(0f, null, VisualDiffStatus.UNKNOWN)
                         p1 == null || p2 == null -> {
                             val preview = if (p1 == null) {
                                 bmp2?.let { generateSinglePageTinted(it, Color.argb(160, 46, 125, 50)) }
@@ -171,6 +201,8 @@ object PdfDiffEngine {
                             pageIndex = idx,
                             diffPercent = visual.diffPercent,
                             visualDiffStatus = visual.status,
+                            geometryChanged = geometryChanged,
+                            reordered = pair.reordered,
                             diffBitmap = preview,
                             textAddedLines = textDiff.added,
                             textRemovedLines = textDiff.removed,
@@ -207,6 +239,9 @@ object PdfDiffEngine {
         fun name(value: String) = value.filterNot { it.isISOControl() }.take(256)
         fun pages(range: IntRange, total: Int) = "${range.first + 1}-${range.last + 1} of $total"
         output.appendLine("PDF comparison report")
+        output.appendLine("Matches cover extracted lines, page boxes (0.01 pt), rotation, UserUnit and sampled pixels.")
+        output.appendLine("At least one sample per point is required for a visual match. Previews are illustrative.")
+        output.appendLine("Byte identity, finer detail and other PDF semantics are outside this comparison.")
         output.appendLine("Original ${name(originalName)} (${pages(summary.rangeDoc1, summary.totalPagesDoc1)})")
         output.appendLine("Revised ${name(revisedName)} (${pages(summary.rangeDoc2, summary.totalPagesDoc2)})")
         output.appendLine("${summary.modifiedPages} changed, ${summary.identicalPages} identical")
@@ -215,6 +250,8 @@ object PdfDiffEngine {
             checkCancellation()
             output.appendLine()
             output.appendLine(page.alignmentLabel)
+            if (page.geometryChanged) output.appendLine("Page geometry changed")
+            if (page.reordered) output.appendLine("Page order changed")
             when {
                 page.visualDiffStatus == VisualDiffStatus.UNKNOWN -> output.appendLine("Visual comparison unavailable")
                 page.diffPercent > 0f && page.diffPercent < 0.01f -> output.appendLine("Visual difference <0.01%")
@@ -235,7 +272,13 @@ object PdfDiffEngine {
     fun alignPages(texts1: List<String>, texts2: List<String>): List<PageAlignment> =
         alignPagesChecked(texts1, texts2) {}
 
-    private fun alignPagesChecked(texts1: List<String>, texts2: List<String>, checkCancellation: () -> Unit): List<PageAlignment> {
+    internal fun alignPagesChecked(
+        texts1: List<String>,
+        texts2: List<String>,
+        scans1: List<IntArray?> = emptyList(),
+        scans2: List<IntArray?> = emptyList(),
+        checkCancellation: () -> Unit
+    ): List<PageAlignment> {
         checkCancellation()
         val n = texts1.size
         val m = texts2.size
@@ -252,10 +295,17 @@ object PdfDiffEngine {
         val tokens1 = texts1.map { extractPageTokens(it) }
         val tokens2 = texts2.map { extractPageTokens(it) }
 
+        // A thumbnail alone cannot distinguish unrelated labels rendered below its resolution.
+        val labels1 = texts1.map { it.trim() }
+        val labels2 = texts2.map { it.trim() }
         val simMatrix = Array(n) { i ->
             checkCancellation()
             FloatArray(m) { j ->
-                computePageSimilarity(tokens1[i], tokens2[j], texts1[i], texts2[j], i == j)
+                val left = scans1.getOrNull(i)
+                val right = scans2.getOrNull(j)
+                if (left != null && right != null) {
+                    if (labels1[i] == labels2[j] && left.contentEquals(right)) 1f else 0f
+                } else computePageSimilarity(tokens1[i], tokens2[j], texts1[i], texts2[j], i == j)
             }
         }
 
@@ -304,7 +354,48 @@ object PdfDiffEngine {
         }
 
         alignment.reverse()
-        return alignment
+        if (scans1.isEmpty() || scans2.isEmpty()) return alignment
+
+        // Recover unique exact image matches that cross the monotone alignment.
+        // Leave ambiguous repetitions in sequence and verify every pair at full scale.
+        val removed = alignment.filter { it.doc2PageIndex == null }.mapNotNull { it.doc1PageIndex }
+        val added = alignment.filter { it.doc1PageIndex == null }.mapNotNull { it.doc2PageIndex }
+        val moves = mutableMapOf<Int, Int>()
+        for (i1 in removed) {
+            checkCancellation()
+            val sample = scans1[i1] ?: continue
+            val j2 = added.singleOrNull { labels1[i1] == labels2[it] && sample.contentEquals(scans2[it]) } ?: continue
+            if (removed.count { labels1[i1] == labels1[it] && sample.contentEquals(scans1[it]) } == 1) moves[i1] = j2
+        }
+        val result = mutableListOf<PageAlignment>()
+        val pendingLeft = mutableListOf<Int>()
+        val pendingRight = mutableListOf<Int>()
+        fun flushGap() {
+            if (pendingLeft.size == pendingRight.size && pendingLeft.all { scans1[it] != null } &&
+                pendingRight.all { scans2[it] != null }) {
+                // Changed scans between two reliable anchors still need pixel comparison.
+                pendingLeft.zip(pendingRight) { l, r -> result.add(PageAlignment(l, r, 0f)) }
+            } else {
+                pendingLeft.forEach { result.add(PageAlignment(it, null, 0f)) }
+                pendingRight.forEach { result.add(PageAlignment(null, it, 0f)) }
+            }
+            pendingLeft.clear()
+            pendingRight.clear()
+        }
+        for (item in alignment) {
+            val l = item.doc1PageIndex
+            val r = item.doc2PageIndex
+            when {
+                l == null -> if (r != null && r !in moves.values) pendingRight.add(r)
+                r == null && l !in moves -> pendingLeft.add(l)
+                else -> {
+                    flushGap()
+                    result.add(if (r == null) PageAlignment(l, moves.getValue(l), 1f, reordered = true) else item)
+                }
+            }
+        }
+        flushGap()
+        return result
     }
 
     private fun extractPageTokens(text: String): Set<String> {

@@ -42,7 +42,8 @@ fun FlattenPdfScreen(
 
     val continuityUri by viewModel.continuityDocumentUri.collectAsState()
     var selectedPdfUri by remember { mutableStateOf<Uri?>(initialUri ?: continuityUri) }
-    var diagnostic by remember { mutableStateOf<FlattenDiagnostic?>(null) }
+    var diagnostic by remember(selectedPdfUri) { mutableStateOf<FlattenDiagnostic?>(null) }
+    var inspectionFailed by remember(selectedPdfUri) { mutableStateOf(false) }
     var flattenForms by remember { mutableStateOf(true) }
     var flattenAnnotations by remember { mutableStateOf(true) }
     var isProcessing by remember { mutableStateOf(false) }
@@ -53,7 +54,7 @@ fun FlattenPdfScreen(
             val result = PdfFlattenEngine.inspectFlattenElements(context, uri)
             if (result.isSuccess) {
                 diagnostic = result.getOrThrow()
-            }
+            } else inspectionFailed = true
         }
     }
 
@@ -62,12 +63,13 @@ fun FlattenPdfScreen(
     }
 
     val saveFileLauncher = rememberPreferredDocumentCreator("application/pdf") { destUri ->
-        if (destUri != null && selectedPdfUri != null) {
+        val source = selectedPdfUri
+        if (destUri != null && source != null && diagnostic?.hasSignatures == false && !isProcessing) {
             coroutineScope.launch {
                 isProcessing = true
                 val result = PdfFlattenEngine.flattenPdf(
                     context = context,
-                    sourcePdfUri = selectedPdfUri!!,
+                    sourcePdfUri = source,
                     destPdfUri = destUri,
                     flattenForms = flattenForms,
                     flattenAnnotations = flattenAnnotations
@@ -120,7 +122,7 @@ fun FlattenPdfScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
-                        Icons.Rounded.Lock,
+                        Icons.Rounded.Layers,
                         contentDescription = null,
                         modifier = Modifier.size(36.dp),
                         tint = MaterialTheme.colorScheme.tertiary
@@ -145,7 +147,7 @@ fun FlattenPdfScreen(
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { filePickerLauncher.launch(arrayOf("application/pdf")) },
+                    .clickable(enabled = !isProcessing) { filePickerLauncher.launch(arrayOf("application/pdf")) },
                 shape = RoundedCornerShape(12.dp)
             ) {
                 Row(
@@ -200,6 +202,13 @@ fun FlattenPdfScreen(
                 }
             }
 
+            if (inspectionFailed || diagnostic?.hasSignatures == true) {
+                Text(
+                    stringResource(if (inspectionFailed) R.string.flatten_inspection_failed else R.string.flatten_signed),
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+
             // Options toggles
             Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -214,7 +223,7 @@ fun FlattenPdfScreen(
                             Text(stringResource(R.string.opt_flatten_forms), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                             Text(stringResource(R.string.desc_opt_flatten_forms), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Switch(checked = flattenForms, onCheckedChange = { flattenForms = it })
+                        Switch(enabled = !isProcessing, checked = flattenForms, onCheckedChange = { flattenForms = it })
                     }
 
                     HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
@@ -228,7 +237,7 @@ fun FlattenPdfScreen(
                             Text(stringResource(R.string.opt_flatten_annots), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                             Text(stringResource(R.string.desc_opt_flatten_annots), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Switch(checked = flattenAnnotations, onCheckedChange = { flattenAnnotations = it })
+                        Switch(enabled = !isProcessing, checked = flattenAnnotations, onCheckedChange = { flattenAnnotations = it })
                     }
                 }
             }
@@ -243,12 +252,12 @@ fun FlattenPdfScreen(
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = 52.dp),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                enabled = !isProcessing && selectedPdfUri != null && (flattenForms || flattenAnnotations)
+                enabled = !isProcessing && diagnostic?.hasSignatures == false && (flattenForms || flattenAnnotations)
             ) {
                 if (isProcessing) {
                     CircularProgressIndicator(modifier = Modifier.size(24.dp), color = MaterialTheme.colorScheme.onPrimary)
                 } else {
-                    Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Rounded.Layers, contentDescription = null, modifier = Modifier.size(20.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = stringResource(R.string.btn_flatten_pdf),

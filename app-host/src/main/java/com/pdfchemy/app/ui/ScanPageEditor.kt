@@ -16,6 +16,22 @@ object ScanPageEditor {
         val isIdentity: Boolean get() = left == 0f && top == 0f && right == 0f && bottom == 0f
     }
 
+    /** Keep slider previews small. Only Apply transforms the full resolution page. */
+    fun preview(source: Bitmap, margins: CropMargins, clockwiseDegrees: Int): Bitmap {
+        require(!source.isRecycled)
+        val scale = minOf(1f, 768f / maxOf(source.width, source.height))
+        val small = if (scale == 1f) source else Bitmap.createScaledBitmap(
+            source, (source.width * scale).toInt().coerceAtLeast(1),
+            (source.height * scale).toInt().coerceAtLeast(1), true
+        )
+        var shown: Bitmap? = null
+        try {
+            return transform(small, margins, clockwiseDegrees).also { shown = it }
+        } finally {
+            if (small !== source && small !== shown) small.recycle()
+        }
+    }
+
     fun transform(source: Bitmap, margins: CropMargins, clockwiseDegrees: Int = 0): Bitmap {
         require(!source.isRecycled) { "Cannot edit a recycled scan page" }
         val values = listOf(margins.left, margins.top, margins.right, margins.bottom)
@@ -38,9 +54,8 @@ object ScanPageEditor {
         if (turns == 0) return cropped
         return try {
             Bitmap.createBitmap(cropped, 0, 0, cropped.width, cropped.height, Matrix().apply { postRotate(turns.toFloat()) }, true)
-        } catch (error: Exception) {
-            if (cropped != source) cropped.recycle()
-            throw error
+        } finally {
+            if (cropped !== source) cropped.recycle()
         }
     }
 }

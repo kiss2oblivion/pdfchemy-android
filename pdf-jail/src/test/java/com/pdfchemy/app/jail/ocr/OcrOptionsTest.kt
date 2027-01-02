@@ -33,6 +33,25 @@ class OcrOptionsTest {
     }
 
     @Test
+    fun mixedModeAndPageResultsMustMatchTheRequest() {
+        val options = OcrOptions(pageRange = "2-4", renderScale = 3f, includeMixedPages = true)
+        assertEquals(options, OcrOptions.fromJson(options.toJson()))
+        assertThrows(IllegalArgumentException::class.java) {
+            OcrOptions.fromJson("""{"includeMixedPages":"false"}""")
+        }
+        fun checkPages(pages: String) {
+            val result = com.pdfchemy.app.jail.WorkerResponseValidator.validate(
+                "OCR_PROCESS", """{"success":true,"pages":4,"pageResults":"$pages"}""", 1
+            ) as com.pdfchemy.app.logic.OcrOutputContract
+            result.verifySelection(options)
+        }
+        checkPages("SAEN")
+        for (invalid in listOf("SAE", "SSSS", "SAXN", "AENS", "SAENS")) {
+            assertThrows(IllegalArgumentException::class.java) { checkPages(invalid) }
+        }
+    }
+
+    @Test
     fun unsupportedLanguageAndQualityAreRejected() {
         assertThrows(IllegalArgumentException::class.java) { OcrOptions(language = "../eng") }
         assertThrows(IllegalArgumentException::class.java) { OcrOptions(language = "eng+fra") }

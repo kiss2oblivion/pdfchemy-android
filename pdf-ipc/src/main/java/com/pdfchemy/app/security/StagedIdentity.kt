@@ -6,7 +6,7 @@ import android.system.OsConstants
 import java.security.MessageDigest
 
 object StagedIdentity {
-    fun verifyAndRewind(fd: ParcelFileDescriptor, hash: String, size: Long) {
+    fun verifyAndRewind(fd: ParcelFileDescriptor, hash: String, size: Long, checkActive: () -> Unit = {}) {
         SecurityLimits.requireIdentity(hash, size)
         require(fd.statSize == size) { "Staged size mismatch" }
         Os.lseek(fd.fileDescriptor, 0, OsConstants.SEEK_SET)
@@ -15,6 +15,7 @@ object StagedIdentity {
         ParcelFileDescriptor.AutoCloseInputStream(fd.dup()).use { stream ->
             val buffer = ByteArray(8192)
             while (true) {
+                if (total % 65536L == 0L) checkActive()
                 val read = stream.read(buffer)
                 if (read == -1) break
                 total += read

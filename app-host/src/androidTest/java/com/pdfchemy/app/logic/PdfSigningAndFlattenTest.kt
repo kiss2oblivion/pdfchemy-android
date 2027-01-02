@@ -41,27 +41,66 @@ class PdfSigningAndFlattenTest {
             PDDocument().use { it.addPage(PDPage()); it.save(source) }
             PdfGateway.executeEngine(context, "SIGNATURE_DIGITAL", Uri.fromFile(source), Uri.fromFile(output),
                 org.json.JSONObject().put("signerName", supplied).put("reason", "Local integrity").put("location", "Device").toString())
-            val bytes = output.readBytes()
-            PDDocument.load(bytes).use { document ->
-                val signature = document.signatureDictionaries.single()
-                // PDFBox reserves a fixed /Contents slot and pads the DER CMS
-                // value with zeros. Parse one ASN.1 value and check that padding.
-                val contents = java.io.ByteArrayInputStream(signature.getContents(bytes))
-                val contentInfo = org.bouncycastle.asn1.ASN1InputStream(contents).readObject()
-                assertTrue(contents.readBytes().all { it == 0.toByte() })
-                val cms = org.bouncycastle.cms.CMSSignedData(
-                    org.bouncycastle.cms.CMSProcessableByteArray(signature.getSignedContent(bytes)),
-                    org.bouncycastle.asn1.cms.ContentInfo.getInstance(contentInfo))
-                val signer = cms.signerInfos.signers.single()
-                val certificate = cms.certificates.getMatches(null).single()
-                assertTrue(signer.sid.match(certificate))
-                val subject = certificate.subject
-                assertEquals(supplied, (subject.getRDNs(org.bouncycastle.asn1.x500.style.BCStyle.CN).single().first.value as org.bouncycastle.asn1.ASN1String).string)
-                assertEquals(0, subject.getRDNs(org.bouncycastle.asn1.x500.style.BCStyle.OU).size)
-                assertEquals(subject, certificate.issuer)
-                assertTrue(signer.verify(org.bouncycastle.cms.jcajce.JcaSimpleSignerInfoVerifierBuilder().build(certificate)))
-            }
+            verifySignature(output.readBytes(), supplied)
         } finally { source.delete(); output.delete() }
+    }
+
+    private fun verifySignature(bytes: ByteArray, supplied: String) {
+        PDDocument.load(bytes).use { document ->
+            val signature = document.signatureDictionaries.single()
+            // PDFBox reserves a fixed /Contents slot and pads the DER CMS
+            // value with zeros. Parse one ASN.1 value and check that padding.
+            val contents = java.io.ByteArrayInputStream(signature.getContents(bytes))
+            val contentInfo = org.bouncycastle.asn1.ASN1InputStream(contents).readObject()
+            assertTrue(contents.readBytes().all { it == 0.toByte() })
+            val cms = org.bouncycastle.cms.CMSSignedData(
+                org.bouncycastle.cms.CMSProcessableByteArray(signature.getSignedContent(bytes)),
+                org.bouncycastle.asn1.cms.ContentInfo.getInstance(contentInfo))
+            val signer = cms.signerInfos.signers.single()
+            val certificate = cms.certificates.getMatches(null).single()
+            assertTrue(signer.sid.match(certificate))
+            val subject = certificate.subject
+            assertEquals(supplied, (subject.getRDNs(org.bouncycastle.asn1.x500.style.BCStyle.CN).single().first.value as org.bouncycastle.asn1.ASN1String).string)
+            assertEquals(0, subject.getRDNs(org.bouncycastle.asn1.x500.style.BCStyle.OU).size)
+            assertEquals(subject, certificate.issuer)
+            assertTrue(signer.verify(org.bouncycastle.cms.jcajce.JcaSimpleSignerInfoVerifierBuilder().build(certificate)))
+        }
+    }
+
+    @Test fun signedSourceSurvivesRewritesAndCompressionReportsIt() = runBlocking<Unit> {
+        val dir = File(context.cacheDir, "signed_checks_${System.nanoTime()}")
+        check(dir.mkdir())
+        val source = File(dir, "source.pdf")
+        val signed = File(dir, "signed.pdf")
+        val supplied = "Local fixture"
+        try {
+            PDDocument().use { pdf ->
+                repeat(2) { pdf.addPage(PDPage()) }
+                pdf.save(source)
+            }
+            val uri = Uri.fromFile(signed)
+            PdfGateway.executeEngine(context, "SIGNATURE_DIGITAL", Uri.fromFile(source), uri,
+                org.json.JSONObject().put("signerName", supplied).put("reason", "Local integrity").put("location", "Device").toString())
+            val before = signed.readBytes()
+            verifySignature(before, supplied)
+            assertTrue(PdfFlattenEngine.inspectFlattenElements(context, uri).getOrThrow().hasSignatures)
+            fun target(name: String) = Uri.fromFile(File(dir, name).also { check(it.createNewFile()) })
+            assertTrue(PdfFlattenEngine.flattenPdf(context, uri, target("flat.pdf"), true, false).isFailure)
+            assertFalse(PdfPageOrganizer.reorganizePages(context, uri, target("order.pdf"), listOf(PageAction(1), PageAction(0))))
+            val delete = target("delete.pdf")
+            assertTrue(runCatching { PdfManipulator.deletePages(context, uri, delete, "2") }.isFailure)
+            val split = File(dir, "split").also { check(it.mkdir()) }
+            assertTrue(runCatching {
+                PdfManipulator.splitPdf(context, uri, androidx.documentfile.provider.DocumentFile.fromFile(split), "part", "1,2")
+            }.isFailure)
+            assertTrue(requireNotNull(split.listFiles()).isEmpty())
+            for (name in listOf("flat.pdf", "order.pdf", "delete.pdf")) assertEquals(0L, File(dir, name).length())
+            val report = PdfCompressor.compressPdf(context, uri, target("compressed.pdf"), useLossless = true).getOrThrow()
+            assertTrue(report.hasSignatures)
+            PDDocument.load(File(dir, "compressed.pdf")).use { assertEquals(2, it.numberOfPages) }
+            assertArrayEquals(before, signed.readBytes())
+            verifySignature(signed.readBytes(), supplied)
+        } finally { dir.deleteRecursively() }
     }
 
     @Test
@@ -229,9 +268,29 @@ class PdfSigningAndFlattenTest {
         val textField = PDTextField(acroForm)
         textField.partialName = "TaxId"
         textField.defaultAppearance = "/Helv 12 Tf 0 g"
-        textField.value = "123-45-6789"
         acroForm.fields.add(textField)
+        textField.value = "123-45-6789"
 
+        // A value without a page widget cannot be painted anywhere. Never silently discard it.
+        val detached = File.createTempFile("detached_", ".pdf", context.cacheDir)
+        val rejected = File.createTempFile("rejected_", ".pdf", context.cacheDir)
+        try {
+            doc.save(detached)
+            val original = detached.readBytes()
+            assertTrue(PdfFlattenEngine.flattenPdf(context, Uri.fromFile(detached), Uri.fromFile(rejected), true, false).isFailure)
+            assertArrayEquals(original, detached.readBytes())
+            assertEquals(0L, rejected.length())
+        } finally {
+            detached.delete()
+            rejected.delete()
+        }
+
+        val widget = textField.widgets.single()
+        widget.rectangle = com.tom_roush.pdfbox.pdmodel.common.PDRectangle(75f, 600f, 160f, 30f)
+        widget.page = page
+        widget.isPrinted = true
+        page.annotations.add(widget)
+        textField.value = "123-45-6789"
         doc.save(sampleFormPdf)
         doc.close()
 
@@ -250,6 +309,7 @@ class PdfSigningAndFlattenTest {
         val verifiedDoc = PDDocument.load(destFile)
         val form = verifiedDoc.documentCatalog.acroForm
         assertTrue(form == null || form.fields.isEmpty())
+        assertEquals(1, Regex("123-45-6789").findAll(PDFTextStripper().getText(verifiedDoc)).count())
         verifiedDoc.close()
     }
 

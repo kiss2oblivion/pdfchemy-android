@@ -33,14 +33,13 @@ object PdfFlattenEngine {
             )
             Result.success(diag)
         } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
             AppLogger.e("PdfFlattenEngine: Error inspecting elements", e)
             Result.failure(e)
         }
     }
 
-    /**
-     * Flattens AcroForm fields, signatures, and/or annotations into immutable vector and high-resolution content streams.
-     */
+    /** Paint selected appearances into a copy. Signed inputs are refused by the worker. */
     suspend fun flattenPdf(
         context: Context,
         sourcePdfUri: Uri,
@@ -55,15 +54,22 @@ object PdfFlattenEngine {
             ))
             PdfGateway.executeEngine(context, "FLATTEN_APPLY", sourcePdfUri, destPdfUri, params)
 
-            val historyRepo = HistoryRepository(context)
-            historyRepo.addHistoryItem(
-                destPdfUri,
-                FileUtils.getFileName(context, destPdfUri) ?: "flattened.pdf",
-                "Flatten & Lock PDF"
-            )
+            // A history write is optional once the output broker has published the copy.
+            try {
+                HistoryRepository(context).addHistoryItem(
+                    destPdfUri,
+                    FileUtils.getFileName(context, destPdfUri) ?: "flattened.pdf",
+                    "Flatten PDF"
+                )
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Publication has already completed.
+            }
 
             Result.success(true)
         } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
             AppLogger.e("PdfFlattenEngine: Error flattening PDF", e)
             Result.failure(e)
         }

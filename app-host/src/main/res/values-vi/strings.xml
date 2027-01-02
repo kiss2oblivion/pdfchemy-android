@@ -463,9 +463,10 @@
 <string name="select_pdf_for_ocr">Chọn tài liệu PDF</string>
 <string name="ocr_processing_generic">Đang phân tích và nhận dạng chữ…</string>
 <string name="action_create_searchable_pdf">Tạo PDF tìm kiếm được</string>
-<string name="title_ocr_success">Đã tạo PDF tìm kiếm được!</string>
-<string name="desc_ocr_success">Đã chèn lớp văn bản vô hình giúp tìm kiếm và sao chép dễ dàng.</string>
+<string name="title_ocr_success">Đã lưu bản sao OCR</string>
+<string name="desc_ocr_success">Đã thêm văn bản  %1$d\nChỉ văn bản cũ  %2$d\nKhông phát hiện chữ  %3$d\nNgoài vùng chọn  %4$d</string>
 <string name="error_ocr_failed">Nhận dạng chữ OCR thất bại.</string>
+<string name="error_ocr_page">OCR dừng ở trang %1$d. Không lưu bản sao.\nThất bại  %2$d\nChưa xử lý  %3$d\nĐã nhận dạng  %4$d\nVăn bản có sẵn  %5$d\nKhông phát hiện văn bản  %6$d\nNgoài vùng chọn  %7$d</string>
 <string name="history_searchable_ocr_pdf">PDF có tìm kiếm OCR</string>
 <string name="tool_redact">Che đen</string>
 <string name="menu_reflow_reader">Chế độ đọc tối ưu &amp; Mục lục</string>
@@ -1077,7 +1078,7 @@
     <string name="error_storage_recovery">The output could not be saved. Free some storage or choose another folder, then try again.</string>
     <string name="error_password_recovery">This PDF requires a password. Unlock it with the correct password before continuing.</string>
     <string name="redaction_preview_patterns">Find and review selected patterns</string>
-    <string name="ocr_pages_completed">Recognized %1$d of %2$d pages</string>
+    <string name="ocr_pages_completed">Đã xử lý %1$d trong số %2$d trang</string>
     <string name="ocr_saving_pdf">Saving searchable PDF…</string>
     <string name="table_extractor_error_save">Không thể lưu tệp CSV.</string>
     <string name="table_extractor_error_extract">Không thể trích xuất dữ liệu bảng từ tài liệu.</string>

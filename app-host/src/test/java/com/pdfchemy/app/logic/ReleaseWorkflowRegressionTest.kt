@@ -92,12 +92,12 @@ class ReleaseWorkflowRegressionTest {
         every { directory.canWrite() } returns true
         every { directory.listFiles() } returns emptyArray()
         every { directory.createFile(any(), any()) } returnsMany listOf(first, null)
-        coEvery { PdfGateway.executeEngine(any(), "PLAN_SPLIT_BOOKMARKS", any(), any(), any()) } returns PlanSplitBookmarksContract(true, listOf(listOf("1"), listOf("2")))
+        coEvery { PdfGateway.executeEngine(any(), "PLAN_SPLIT_BOOKMARKS", any(), any(), any()) } returns PlanSplitBookmarksContract(true, listOf(listOf(0), listOf(1)))
         assertTrue(runCatching { PdfManipulator.splitByBookmarks(context, source, directory, "source") }.isFailure)
         verify { first.delete() }
         clearMocks(directory, first, answers = false)
         every { directory.createFile(any(), any()) } returnsMany listOf(first, null)
-        coEvery { PdfGateway.executeEngine(any(), "PLAN_SPLIT_BLANK", any(), any(), any()) } returns PlanSplitBlankContract(true, listOf(listOf("1"), listOf("2")))
+        coEvery { PdfGateway.executeEngine(any(), "PLAN_SPLIT_BLANK", any(), any(), any()) } returns PlanSplitBlankContract(true, listOf(listOf(0), listOf(1)))
         assertTrue(runCatching { PdfManipulator.splitByBlankPages(context, source, directory, "source") }.isFailure)
         verify { first.delete() }
         clearMocks(directory, first, answers = false)
@@ -128,9 +128,9 @@ class ReleaseWorkflowRegressionTest {
         every { directory.createFile(any(), any()) } answers { fail("Output creation preceded batch admission"); null }
         coEvery { PdfGateway.executeEngine(any(), "GET_PAGE_COUNT", any(), any(), any()) } returns PageCountContract(17)
         coEvery { PdfGateway.executeEngine(any(), "PLAN_SPLIT_BLANK", any(), any(), any()) } returns
-            PlanSplitBlankContract(true, List(17) { listOf((it + 1).toString()) })
+            PlanSplitBlankContract(true, List(17) { listOf(it) })
         coEvery { PdfGateway.executeEngine(any(), "PLAN_SPLIT_BOOKMARKS", any(), any(), any()) } returns
-            PlanSplitBookmarksContract(true, List(17) { listOf((it + 1).toString()) })
+            PlanSplitBookmarksContract(true, List(17) { listOf(it) })
 
         val actions: List<suspend () -> Unit> = listOf(
             { PdfManipulator.splitPdf(context, input, directory, "source"); Unit },

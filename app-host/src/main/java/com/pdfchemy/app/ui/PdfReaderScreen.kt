@@ -17,6 +17,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -44,7 +45,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -52,10 +55,14 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -68,6 +75,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.edit
@@ -77,21 +85,21 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.pdfchemy.app.R
 import com.pdfchemy.app.Screen
 import com.pdfchemy.app.logic.BoundedPageBitmapCache
-import com.pdfchemy.app.logic.PdfEditor
 import com.pdfchemy.app.logic.ReaderAccessibilityLayout
 import com.pdfchemy.app.logic.ReaderBackAction
 import com.pdfchemy.app.logic.ReaderCommandAction
 import com.pdfchemy.app.logic.ReaderCommandCentreCatalog
 import com.pdfchemy.app.logic.ReaderControlsUiState
+import com.pdfchemy.app.logic.ReaderImageBounds
+import com.pdfchemy.app.logic.ReaderPagePlacement
 import com.pdfchemy.app.logic.ReaderPageKey
 import com.pdfchemy.app.logic.ReaderRenderGate
 import com.pdfchemy.app.logic.ReaderZoomCalculator
 import com.pdfchemy.app.logic.TextMatchOccurrence
 import com.pdfchemy.app.logic.VanguardThreatResult
-import com.pdfchemy.app.sandbox.NativeRendererCoordinator
+import com.pdfchemy.app.sandbox.ReaderSession
 import com.pdfchemy.app.utils.DocumentIdentity
 import com.pdfchemy.app.utils.DocumentStager
-import com.pdfchemy.app.utils.FileUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -112,7 +120,6 @@ fun PdfReaderScreen(
     val picker = rememberVanguardPdfPicker(
         onNavigateToUnlock = { onNavigateToTool(Screen.UnlockPdf(it)) },
         onPdfSelected = { pickedUri ->
-            viewModel.readerNavigation.onEnterReader(pickedUri)
             documentUri = pickedUri
         }
     )
@@ -187,8 +194,10 @@ private fun PdfReaderDocument(
     var scale by remember { mutableFloatStateOf(1f) }
     var offsetX by remember { mutableFloatStateOf(0f) }
     var offsetY by remember { mutableFloatStateOf(0f) }
+    val zoomLayout = remember(initialUri) { ReaderZoomLayout() }
     var fitPage by rememberSaveable { mutableStateOf(readerPrefs.getBoolean("pdf_reader_fit_page", false)) }
-    var activePointerCount by remember { mutableIntStateOf(1) }
+    var pauseTiles by remember { mutableStateOf(false) }
+    var activePointerCount by remember { mutableIntStateOf(0) }
     val listState = rememberLazyListState()
     var selectedPage by remember { mutableStateOf<Int?>(null) }
     val currentPage by remember(listState) {
@@ -216,13 +225,18 @@ private fun PdfReaderDocument(
     }
     val renderGate = remember(initialUri) { ReaderRenderGate() }
 
+    var session by remember(initialUri) { mutableStateOf<ReaderSession?>(null) }
     DisposableEffect(context, bitmapCache) {
         val callbacks = object : ComponentCallbacks2 {
             override fun onConfigurationChanged(newConfig: Configuration) = Unit
             override fun onLowMemory() {
+                pauseTiles = true
+                session?.trim()
                 bitmapCache.clear()
             }
             override fun onTrimMemory(level: Int) {
+                pauseTiles = true
+                session?.trim()
                 bitmapCache.onTrimMemory(level)
             }
         }
@@ -412,6 +426,7 @@ private fun PdfReaderDocument(
     DisposableEffect(initialUri) {
         onDispose {
             renderGate.close()
+            session?.close()
             bitmapCache.clear()
             stagingTransferOwner.close()
             searchCoordinator.dispose()
@@ -442,42 +457,44 @@ private fun PdfReaderDocument(
                 val stagedLease = DocumentStager.stageDocumentCancellationSafe(context, initialUri, stagingTransferOwner)
                 val staged = stagedLease.document
                 val stagedUri = staged.uri
-                val oldLease = activeSessionLease
-                val oldUri = selectedPdfUri
+                // This keyed composition owns the candidate until disposal, including
+                // the encrypted/damaged handoff. Tools only see an accepted snapshot.
                 activeSessionLease = stagedLease.lease
                 selectedPdfUri = stagedUri
-                viewModel.readerSourceUri = stagedUri
-                viewModel.clearContinuityUri(stagedUri)
-                oldLease?.close()
-                if (oldUri != null && oldUri != stagedUri && viewModel.continuityDocumentUri.value != oldUri) {
-                    withContext(Dispatchers.IO) { DocumentStager.release(oldUri) }
-                }
-                documentId = withContext(Dispatchers.IO) {
+                val candidateId = withContext(Dispatchers.IO) {
                     com.pdfchemy.app.utils.DocumentIdentity.getOrMigrateDocumentId(context, initialUri, staged)
                 }
-                viewModel.readerNavigation.onEnterReader(stagedUri)
-                fileName = FileUtils.getFileName(context, stagedUri) ?: "Document.pdf"
+                val candidateName = DocumentStager.displayName(stagedUri)?.takeIf { it.isNotBlank() }
+                    ?: "Document.pdf"
+                var recordHistory = false
 
                 // Finish the single-flight startup before publishing pages or enabling tools.
-                val startupResult = com.pdfchemy.app.logic.ReaderStartupCoordinator.executeSequentialStartup(
+                // Own the candidate before its first suspension. The renderer is
+                // only bound if the independent page-count check is reached.
+                val candidate = ReaderSession(context, stagedUri)
+                session = candidate
+                val startupResult = com.pdfchemy.app.logic.ReaderStartupCoordinator.prepare(
+                    context = context,
+                    uri = stagedUri,
                     isVanguardEnabled = isVanguardEnabled,
                     onVanguardScanningChanged = { isVanguardScanning = it },
-                    checkVanguardThreat = { com.pdfchemy.app.logic.PdfSanitizerEngine.checkVanguardThreat(context, stagedUri) },
-                    getPageCount = { PdfEditor.getPageCount(context, stagedUri) },
-                    extractOutline = {
-                        com.pdfchemy.app.logic.PdfOutlineReader.loadReflowDocument(
-                            context, stagedUri, includeSections = false
-                        ).also { pageLabels = it.pageLabels }.bookmarks
-                    },
-                    onRecordHistory = { viewModel.recordReaderHistory(initialUri, fileName) }
+                    onRecordHistory = { recordHistory = true },
+                    session = candidate
                 )
+                ensureActive()
                 showVanguardBlockedDialog = startupResult.showVanguardBlockedDialog
                 showVanguardEncryptedDialog = startupResult.showVanguardEncryptedDialog
                 showVanguardDamagedDialog = startupResult.showVanguardDamagedDialog
-                bookmarks = startupResult.bookmarks
-                totalPages = startupResult.totalPages
-
-                if (totalPages > 0) {
+                if (startupResult.totalPages > 0) {
+                    viewModel.readerSourceUri = stagedUri
+                    viewModel.clearContinuityUri(stagedUri)
+                    viewModel.readerNavigation.onEnterReader(stagedUri)
+                    documentId = candidateId
+                    fileName = candidateName
+                    pageLabels = startupResult.pageLabels
+                    bookmarks = startupResult.bookmarks
+                    totalPages = startupResult.totalPages
+                    if (recordHistory) viewModel.recordReaderHistory(initialUri, candidateName)
                     val sessionPosition = viewModel.readerPositions[initialUri.toString()]
                     val savedPos = com.pdfchemy.app.utils.DocumentIdentity.getSavedReaderPosition(context, documentId, totalPages)
                     val page = sessionPosition?.page ?: if (isRememberPositionEnabled) savedPos.pageIndex else 0
@@ -495,21 +512,49 @@ private fun PdfReaderDocument(
                     )
                 }
             } finally {
+                if (totalPages == 0) {
+                    session?.close()
+                    session = null
+                }
                 isRestoringPosition = false
                 isDocumentLoading = false
             }
         }
     }
 
-    // Keep the session position even when persistent reading history is disabled.
-    LaunchedEffect(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset,
-        isRememberPositionEnabled, totalPages, isDocumentLoading, isRestoringPosition, documentId) {
-        if (!isDocumentLoading && !isRestoringPosition && totalPages > 0) {
-            val page = listState.firstVisibleItemIndex
-            val offset = listState.firstVisibleItemScrollOffset
-            viewModel.readerPositions[initialUri.toString()] = MainViewModel.ReaderPosition(page, offset)
-            if (isRememberPositionEnabled && documentId.isNotEmpty()) {
-                com.pdfchemy.app.utils.DocumentIdentity.saveReaderPosition(context, documentId, page, offset)
+    // Observe movement away from composition. A pixel of travel should neither
+    // restart the document effect nor enqueue a preferences edit.
+    if (!isDocumentLoading && !isRestoringPosition && totalPages > 0) {
+        val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current.lifecycle
+        DisposableEffect(listState, lifecycle, initialUri, documentId, viewModel) {
+            val key = initialUri.toString()
+            val id = documentId
+            var saved: MainViewModel.ReaderPosition? = null
+            fun position() = MainViewModel.ReaderPosition(
+                listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset
+            )
+            fun record(value: MainViewModel.ReaderPosition, settled: Boolean) {
+                viewModel.readerPositions[key] = value
+                if (settled && saved != value && id.isNotEmpty() && viewModel.isRememberPositionEnabled.value) {
+                    DocumentIdentity.saveReaderPosition(context, id, value.page, value.offset)
+                    saved = value
+                }
+            }
+            val updates = coroutineScope.launch {
+                snapshotFlow {
+                    position() to (isRememberPositionEnabled && !listState.isScrollInProgress && activePointerCount == 0)
+                }.collect { (value, settled) ->
+                    record(value, settled)
+                }
+            }
+            val pause = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                if (event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE) record(position(), settled = true)
+            }
+            lifecycle.addObserver(pause)
+            onDispose {
+                lifecycle.removeObserver(pause)
+                updates.cancel()
+                record(position(), settled = true)
             }
         }
     }
@@ -572,7 +617,7 @@ private fun PdfReaderDocument(
     }
 
     if (isVanguardScanning) {
-        VanguardScanningOverlay(visible = true, fileName = fileName)
+        VanguardScanningOverlay(visible = true, fileName = selectedPdfUri?.let { DocumentStager.displayName(it) })
         return
     }
 
@@ -648,6 +693,7 @@ private fun PdfReaderDocument(
             }
         } else if (totalPages > 0 && selectedPdfUri != null) {
             // Interactive Reader Surface
+            val rightToLeft = LocalLayoutDirection.current == LayoutDirection.Rtl
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -668,19 +714,26 @@ private fun PdfReaderDocument(
                             }
                         )
                     }
-                    .pointerInput(isHorizontalMode) {
+                    .pointerInput(isHorizontalMode, rightToLeft) {
                         awaitEachGesture {
                             awaitFirstDown(requireUnconsumed = false)
+                            pauseTiles = false
                             do {
-                                val event = awaitPointerEvent()
+                                val event = try {
+                                    awaitPointerEvent()
+                                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                    activePointerCount = 0
+                                    throw cancelled
+                                }
                                 val pressedCount = event.changes.count { it.pressed }
-                                activePointerCount = pressedCount.coerceAtLeast(1)
+                                activePointerCount = pressedCount
                                 val zoomChange = event.calculateZoom()
                                 val panChange = event.calculatePan()
                                 val shouldHandleTransform = pressedCount >= 2 ||
                                     ReaderZoomCalculator.isZoomed(scale) ||
                                     kotlin.math.abs(zoomChange - 1f) > 0.01f
                                 if (shouldHandleTransform) {
+                                    val focal = event.calculateCentroid(useCurrent = false)
                                     val result = ReaderZoomCalculator.applyGesture(
                                         currentScale = scale,
                                         currentOffsetX = offsetX,
@@ -689,13 +742,15 @@ private fun PdfReaderDocument(
                                         panX = panChange.x,
                                         panY = panChange.y,
                                         viewportWidth = size.width.toFloat(),
-                                        viewportHeight = size.height.toFloat()
+                                        viewportHeight = size.height.toFloat(),
+                                        focalX = if (focal.isSpecified) focal.x else size.width * .5f,
+                                        focalY = if (focal.isSpecified) focal.y else size.height * .5f
                                     )
                                     scale = result.scale
                                     offsetX = result.offsetX
                                     offsetY = result.offsetY
                                     val scrollDelta = if (isHorizontalMode) {
-                                        if (!ReaderZoomCalculator.isZoomed(result.scale)) -panChange.x else 0f
+                                        if (rightToLeft) -result.horizontalScrollDelta else result.horizontalScrollDelta
                                     } else result.verticalScrollDelta
                                     if (scrollDelta != 0f) {
                                         selectedPage = null
@@ -710,7 +765,7 @@ private fun PdfReaderDocument(
                                     }
                                 }
                             } while (event.changes.any { it.pressed })
-                            activePointerCount = 1
+                            activePointerCount = 0
                         }
                     }
             ) {
@@ -727,17 +782,58 @@ private fun PdfReaderDocument(
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer(
-                            scaleX = scale,
-                            scaleY = scale,
-                            translationX = offsetX,
+                        .graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                            translationX = offsetX
                             translationY = offsetY
-                        )
+                        }
+                        .onPlaced { zoomLayout.viewport = it }
                 ) {
                     items(totalPages, key = { it }) { index ->
+                        val priority by remember(index, listState) {
+                            derivedStateOf {
+                                val current = selectedPage?.takeIf { target ->
+                                    listState.layoutInfo.visibleItemsInfo.any { it.index == target }
+                                } ?: listState.firstVisibleItemIndex
+                                when {
+                                    index == current -> 0
+                                    listState.layoutInfo.visibleItemsInfo.any { it.index == index } -> 1
+                                    kotlin.math.abs(index - current) == 1 -> 2
+                                    else -> -1
+                                }
+                            }
+                        }
                         PdfReaderPageItem(
                             context = context,
-                            uri = selectedPdfUri!!,
+                            priority = priority,
+                            onPagePlaced = if (priority != 0) null else { coords, bounds ->
+                                val viewport = zoomLayout.viewport
+                                if (viewport != null && viewport.isAttached && coords.isAttached) {
+                                    val origin = viewport.localPositionOf(coords, Offset.Zero)
+                                    val placed = ReaderPagePlacement(
+                                        index, viewport.size.width, viewport.size.height,
+                                        bounds.copy(x = origin.x + bounds.x, y = origin.y + bounds.y)
+                                    )
+                                    val previous = zoomLayout.last
+                                    zoomLayout.last = placed
+                                    if (previous != null) {
+                                        placed.resizeFrom(previous, scale, offsetX, offsetY)?.let {
+                                            offsetX = it.offsetX
+                                            offsetY = it.offsetY
+                                        }
+                                    }
+                                }
+                            },
+                            zoomView = when {
+                                priority !in 0..1 || pauseTiles || activePointerCount > 1 ||
+                                    !ReaderZoomCalculator.isZoomed(scale) -> null
+                                // The layer moves the whole page, including its current tiles.
+                                // Sample the new viewport once the pointer is released.
+                                activePointerCount == 1 -> ReaderZoomView(scale, 0f, 0f, panning = true)
+                                else -> ReaderZoomView(scale, offsetX, offsetY)
+                            },
+                            session = requireNotNull(session),
                             pageIndex = index,
                             fitPage = fitPage,
                             bitmapCache = bitmapCache,
@@ -1464,21 +1560,40 @@ fun ContinuityToolButton(
     }
 }
 
+private fun readerImageBounds(size: IntSize, bitmap: Bitmap, scale: ContentScale): ReaderImageBounds {
+    val bitmapSize = Size(bitmap.width.toFloat(), bitmap.height.toFloat())
+    val viewSize = Size(size.width.toFloat(), size.height.toFloat())
+    val factor = scale.computeScaleFactor(bitmapSize, viewSize)
+    val w = bitmapSize.width * factor.scaleX
+    val h = bitmapSize.height * factor.scaleY
+    return ReaderImageBounds((viewSize.width - w) / 2, (viewSize.height - h) / 2, w, h)
+}
+
+private class ReaderZoomLayout {
+    var viewport: LayoutCoordinates? = null
+    var last: ReaderPagePlacement? = null
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun PdfReaderPageItem(
+internal fun PdfReaderPageItem(
     context: Context,
-    uri: Uri,
+    session: ReaderSession,
     pageIndex: Int,
+    priority: Int = 0,
     fitPage: Boolean = false,
     bitmapCache: BoundedPageBitmapCache,
     renderGate: ReaderRenderGate,
     invertColors: Boolean = false,
     modifier: Modifier = Modifier.fillMaxWidth(),
     activeMatch: TextMatchOccurrence? = null,
-    matchRevealGeneration: Int = 0
+    matchRevealGeneration: Int = 0,
+    zoomView: ReaderZoomView? = null,
+    onPagePlaced: ((LayoutCoordinates, ReaderImageBounds) -> Unit)? = null
 ) {
-    val targetWidth = remember(context, fitPage) {
+    val uri = session.uri
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val targetWidth = remember(configuration.screenWidthDp, configuration.densityDpi, fitPage) {
         val baseWidth = context.resources.displayMetrics.widthPixels.coerceAtLeast(360)
         if (fitPage) baseWidth else (baseWidth * 1.35f).toInt()
     }
@@ -1488,10 +1603,6 @@ fun PdfReaderPageItem(
     var bitmap by remember(pageKey) { mutableStateOf<Bitmap?>(null) }
     var renderFailed by remember(pageKey) { mutableStateOf(false) }
     var retryAttempt by remember(pageKey) { mutableIntStateOf(0) }
-    val bitmapTransferOwner = remember(pageKey) {
-        com.pdfchemy.app.utils.ResourceTransferOwner<Bitmap> { if (!it.isRecycled) it.recycle() }
-    }
-
     DisposableEffect(pageKey) {
         val cached = bitmapCache.acquire(pageKey)
         if (cached != null) {
@@ -1500,26 +1611,32 @@ fun PdfReaderPageItem(
         }
         onDispose {
             renderGate.cancelPage(pageIndex)
-            bitmapTransferOwner.close()
             bitmapCache.release(bitmap)
             bitmap = null
         }
     }
 
-    LaunchedEffect(pageKey, retryAttempt) {
+    LaunchedEffect(pageKey, retryAttempt, priority >= 0) {
         if (bitmap != null && !bitmap!!.isRecycled) return@LaunchedEffect
+        if (priority < 0) return@LaunchedEffect
+        // Let the current page take the serial permit before visible neighbours.
+        if (priority > 0) kotlinx.coroutines.delay(if (priority == 1) 32L else 120L)
         renderFailed = false
         val token = renderGate.beginRender(pageIndex)
         if (token < 0L) return@LaunchedEffect
         var rendered: Bitmap? = null
+        val bitmapTransferOwner = com.pdfchemy.app.utils.ResourceTransferOwner<Bitmap> {
+            if (!it.isRecycled) it.recycle()
+        }
+        var reservation: BoundedPageBitmapCache.FrameReservation? = null
         try {
             if (!renderGate.isCurrent(pageIndex, token)) return@LaunchedEffect
-            rendered = NativeRendererCoordinator.renderUriToBitmap(
-                context, uri, pageIndex, targetWidth, transferOwner = bitmapTransferOwner
-            )
+            val frame = bitmapCache.reserveFrame(targetWidth.toLong() * 2048 * 4)
+            reservation = frame
+            rendered = session.render(pageIndex, targetWidth, bitmapTransferOwner, frame.bytes)
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             if (rendered != null && renderGate.isCurrent(pageIndex, token)) {
-                bitmap = bitmapCache.putAndAcquire(pageKey, rendered)
+                bitmap = frame.publish(pageKey, rendered)
                 rendered = null
                 renderFailed = false
             } else if (renderGate.isCurrent(pageIndex, token)) {
@@ -1532,6 +1649,8 @@ fun PdfReaderPageItem(
             bitmapTransferOwner.discard()
             if (renderGate.isCurrent(pageIndex, token)) renderFailed = true
         } finally {
+            bitmapTransferOwner.close()
+            reservation?.close()
             rendered?.let { if (!it.isRecycled) it.recycle() }
         }
     }
@@ -1564,24 +1683,27 @@ fun PdfReaderPageItem(
             val matchBounds = activeMatch?.displayBounds
             val matchRequester = remember { BringIntoViewRequester() }
             var imageSize by remember { mutableStateOf(IntSize.Zero) }
-            val highlight = remember(matchBounds, imageSize, activeBitmap, contentScale) {
-                if (matchBounds == null || imageSize == IntSize.Zero) {
-                    null
-                } else {
-                    val bitmapSize = Size(activeBitmap.width.toFloat(), activeBitmap.height.toFloat())
-                    val viewSize = Size(imageSize.width.toFloat(), imageSize.height.toFloat())
-                    val scale = contentScale.computeScaleFactor(bitmapSize, viewSize)
-                    val width = bitmapSize.width * scale.scaleX
-                    val height = bitmapSize.height * scale.scaleY
-                    val x = (viewSize.width - width) / 2
-                    val y = (viewSize.height - height) / 2
-                    Rect(
-                        x + matchBounds.left * width,
-                        y + matchBounds.top * height,
-                        x + matchBounds.right * width,
-                        y + matchBounds.bottom * height
-                    )
-                }
+            var coordinates by remember(pageKey) { mutableStateOf<LayoutCoordinates?>(null) }
+            var visible by remember(pageKey) { mutableStateOf<Rect?>(null) }
+            LaunchedEffect(zoomView, imageSize) {
+                if (zoomView?.panning == true) return@LaunchedEffect
+                if (zoomView != null) {
+                    // A graphics-layer transform need not trigger another layout pass.
+                    withFrameNanos { }
+                    visible = coordinates?.visibleLocalBounds()
+                } else visible = null
+            }
+            val image = remember(imageSize, activeBitmap, contentScale) {
+                if (imageSize == IntSize.Zero) null else readerImageBounds(imageSize, activeBitmap, contentScale)
+            }
+            val tiles = readerTiles(session, pageKey, bitmapCache, zoomView, image, visible, invertColors)
+            val highlight = remember(matchBounds, image) {
+                if (matchBounds == null || image == null) null else Rect(
+                    image.x + matchBounds.left * image.width,
+                    image.y + matchBounds.top * image.height,
+                    image.x + matchBounds.right * image.width,
+                    image.y + matchBounds.bottom * image.height
+                )
             }
             LaunchedEffect(activeMatch, matchRevealGeneration, highlight) {
                 if (highlight != null) matchRequester.bringIntoView(highlight)
@@ -1594,8 +1716,17 @@ fun PdfReaderPageItem(
                 modifier = Modifier.fillMaxWidth()
                     .bringIntoViewRequester(matchRequester)
                     .onSizeChanged { imageSize = it }
+                    .onGloballyPositioned {
+                        coordinates = it
+                        if (onPagePlaced != null && it.size.width > 0 && it.size.height > 0) {
+                            // The remembered image may still describe the previous measure.
+                            onPagePlaced(it, readerImageBounds(it.size, activeBitmap, contentScale))
+                        }
+                        if (zoomView?.panning != true) visible = if (zoomView != null) it.visibleLocalBounds() else null
+                    }
                     .drawWithContent {
                         drawContent()
+                        if (image != null) drawReaderTiles(tiles, image, colorFilter)
                         if (highlight != null) {
                             drawRect(Color(0x66FFB300), highlight.topLeft, highlight.size)
                             drawRect(

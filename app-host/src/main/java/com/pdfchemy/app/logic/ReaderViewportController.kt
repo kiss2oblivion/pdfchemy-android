@@ -11,14 +11,17 @@ data class ReaderPageKey(
     val uriString: String,
     val pageIndex: Int,
     val targetWidth: Int,
-    val fitPage: Boolean = false
+    val fitPage: Boolean = false,
+    val region: com.pdfchemy.app.security.ReaderRegion? = null,
+    val inverted: Boolean = false
 )
 
 data class ZoomTransformResult(
     val scale: Float,
     val offsetX: Float,
     val offsetY: Float,
-    val verticalScrollDelta: Float = 0f
+    val verticalScrollDelta: Float = 0f,
+    val horizontalScrollDelta: Float = 0f
 )
 
 /**
@@ -40,6 +43,43 @@ class BoundedPageBitmapCache(
     private val entries = LinkedHashMap<ReaderPageKey, CacheEntry>(maxEntries + 2, 0.75f, true)
     private val refCounts = HashMap<Bitmap, Int>()
     private val pendingRecycle = HashSet<Bitmap>()
+    private var reservedBytes = 0L
+    val tilePixels: Long get() = minOf(maxBytes / 12, 3L * 1024 * 1024)
+
+    /** Reserve capacity before the worker hands any pixels back. Visible or retired
+     * frames stay charged until their last consumer releases them. */
+    @Synchronized
+    fun reserveFrame(requestBytes: Long): FrameReservation {
+        require(requestBytes > 0)
+        val wanted = minOf(requestBytes, maxBytes / 3)
+        val it = entries.entries.iterator()
+        while (it.hasNext() && totalBytes() + wanted > maxBytes) {
+            val entry = it.next().value
+            if ((refCounts[entry.bitmap] ?: 0) > 0) continue
+            it.remove()
+            evictionCount++
+            retireBitmap(entry.bitmap)
+        }
+        val allowance = minOf(wanted, maxBytes - totalBytes())
+        check(allowance >= 4) { "Reader has no free frame capacity" }
+        reservedBytes += allowance
+        return FrameReservation(allowance)
+    }
+
+    inner class FrameReservation internal constructor(val bytes: Long) : java.io.Closeable {
+        private var done = false
+        fun publish(key: ReaderPageKey, bitmap: Bitmap): Bitmap = synchronized(this@BoundedPageBitmapCache) {
+            check(!done && !bitmap.isRecycled && bitmap.allocationByteCount <= bytes)
+            close()
+            putAndAcquire(key, bitmap)
+        }
+        override fun close() = synchronized(this@BoundedPageBitmapCache) {
+            if (!done) {
+                done = true
+                reservedBytes -= bytes
+            }
+        }
+    }
 
     var hitCount: Int = 0
         private set
@@ -111,7 +151,8 @@ class BoundedPageBitmapCache(
     fun cachedEntryCount(): Int = entries.size
 
     @Synchronized
-    fun totalBytes(): Long = entries.values.sumOf { it.byteCount }
+    fun totalBytes(): Long = entries.values.sumOf { it.byteCount } + reservedBytes +
+        pendingRecycle.sumOf { if (it.isRecycled) 0L else it.allocationByteCount.toLong() }
 
     @Synchronized
     fun activeReferenceCount(bitmap: Bitmap): Int = refCounts[bitmap] ?: 0
@@ -240,7 +281,9 @@ object ReaderZoomCalculator {
         panX: Float,
         panY: Float,
         viewportWidth: Float,
-        viewportHeight: Float
+        viewportHeight: Float,
+        focalX: Float = viewportWidth * .5f,
+        focalY: Float = viewportHeight * .5f
     ): ZoomTransformResult {
         val rawScale = (currentScale * zoomChange).coerceIn(MIN_SCALE, MAX_SCALE)
         val effectiveScale = if (rawScale <= SNAP_EPSILON && zoomChange <= 1f) MIN_SCALE else rawScale
@@ -250,27 +293,31 @@ object ReaderZoomCalculator {
                 scale = MIN_SCALE,
                 offsetX = 0f,
                 offsetY = 0f,
-                verticalScrollDelta = if (abs(zoomChange - 1f) < 0.001f) -panY else 0f
+                verticalScrollDelta = if (abs(zoomChange - 1f) < 0.001f) -panY else 0f,
+                horizontalScrollDelta = if (abs(zoomChange - 1f) < 0.001f) -panX else 0f
             )
         }
 
         val maxOffsetX = ((viewportWidth * effectiveScale) - viewportWidth).coerceAtLeast(0f) / 2f
         val maxOffsetY = ((viewportHeight * effectiveScale) - viewportHeight).coerceAtLeast(0f) / 2f
 
-        val unclampedX = currentOffsetX + panX
-        val unclampedY = currentOffsetY + panY
+        // Keep the content beneath the previous pinch centroid under the moving fingers.
+        val ratio = effectiveScale / currentScale
+        val unclampedX = currentOffsetX * ratio + panX + (1f - ratio) * (focalX - viewportWidth * .5f)
+        val unclampedY = currentOffsetY * ratio + panY + (1f - ratio) * (focalY - viewportHeight * .5f)
         val clampedX = unclampedX.coerceIn(-maxOffsetX, maxOffsetX)
         val clampedY = unclampedY.coerceIn(-maxOffsetY, maxOffsetY)
 
-        // Any vertical pan overflow beyond the zoomed canvas edge scrolls the document list smoothly
-        val overflowY = unclampedY - clampedY
-        val verticalScrollDelta = if (abs(overflowY) > 0.5f) -overflowY / effectiveScale else 0f
+        // Only movement left over at the canvas edge belongs to the underlying list.
+        // List coordinates are unscaled. The caller selects the axis and reading direction.
+        fun scrollDelta(overflow: Float) = if (abs(overflow) > 0.5f) -overflow / effectiveScale else 0f
 
         return ZoomTransformResult(
             scale = effectiveScale,
             offsetX = clampedX,
             offsetY = clampedY,
-            verticalScrollDelta = verticalScrollDelta
+            verticalScrollDelta = scrollDelta(unclampedY - clampedY),
+            horizontalScrollDelta = scrollDelta(unclampedX - clampedX)
         )
     }
 

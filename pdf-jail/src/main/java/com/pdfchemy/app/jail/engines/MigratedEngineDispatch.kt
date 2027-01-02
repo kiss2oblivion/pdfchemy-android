@@ -60,9 +60,37 @@ object MigratedEngineDispatch {
                 val bitmap = FileInputStream(extra!!.fileDescriptor).use(PixelWire::read) ?: error("Missing replacement pixels")
                 try { PdfImageReplacerEngine.replaceEmbeddedImage(context, src, dst, p.getInt("pageIndex"), p.getString("resourceName"), bitmap, p.getBoolean("isLossless")).getOrThrow() } finally { bitmap.recycle() }
             }
-            "TEXT_PAGES" -> FileInputStream(source!!.fileDescriptor).use { input ->
+            "READER_CROP", "COMPARE_PAGES", "TEXT_PAGES" -> FileInputStream(source!!.fileDescriptor).use { input ->
                 com.tom_roush.pdfbox.pdmodel.PDDocument.load(input, com.pdfchemy.app.jail.JailMemory.settings()).use { pdf ->
-                    if (p.has("firstPage") && p.has("lastPage")) {
+                    if (engine == "READER_CROP") {
+                        val index = p.getInt("index")
+                        require(index in 0 until minOf(pdf.numberOfPages, com.pdfchemy.app.security.SecurityLimits.MAX_PAGE_COUNT))
+                        val size = OfficePageGeometry.read(pdf.getPage(index))
+                        val crop = PageDisplayTransform.crop(size)
+                        mapOf("index" to index, "left" to crop.cropLeft, "bottom" to crop.cropBottom,
+                            "width" to crop.width, "height" to crop.height, "rotation" to crop.rotation,
+                            "correctRaw" to PageDisplayTransform.needsCorrection(size))
+                    } else if (engine == "COMPARE_PAGES") {
+                        val first = p.getInt("firstPage")
+                        val last = p.getInt("lastPage")
+                        require(first in 1..last && last <= pdf.numberOfPages &&
+                            last - first < ComparePagesContract.MAX_PAGES)
+                        fun box(rect: com.tom_roush.pdfbox.pdmodel.common.PDRectangle) = mapOf(
+                            "left" to rect.lowerLeftX, "bottom" to rect.lowerLeftY,
+                            "right" to rect.upperRightX, "top" to rect.upperRightY
+                        )
+                        val geometry = (first..last).map { number ->
+                            val page = pdf.getPage(number - 1)
+                            val rawUnit = page.cosObject.getDictionaryObject(com.tom_roush.pdfbox.cos.COSName.USER_UNIT)
+                            val unit = if (rawUnit == null) 1f else
+                                (rawUnit as com.tom_roush.pdfbox.cos.COSNumber).floatValue()
+                            require(unit.isFinite() && unit > 0f)
+                            mapOf("media" to box(page.mediaBox), "crop" to box(page.cropBox),
+                                "rotation" to page.rotation, "userUnit" to unit)
+                        }
+                        mapOf("firstPage" to first, "geometry" to geometry,
+                            "pages" to PdfTextExtractorWorker.extractPagesText(pdf, first, last))
+                    } else if (p.has("firstPage") && p.has("lastPage")) {
                         PdfTextExtractorWorker.extractPagesText(pdf, p.getInt("firstPage"), p.getInt("lastPage"))
                     } else PdfTextExtractorWorker.extractAllPagesText(pdf)
                 }

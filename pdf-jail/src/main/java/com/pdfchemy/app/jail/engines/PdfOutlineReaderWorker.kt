@@ -24,9 +24,11 @@ object PdfOutlineReaderWorker {
         val ocrMissingText = params.optBoolean("ocrMissingText", false)
 
         val sections = JSONArray()
-        val labels = JSONObject()
         var totalPages = 0
         var scannedOnly = false
+        if (!isEpub && !includeSections) {
+            return writeResult(readReaderDocument(sourceFd, ::navigation).toString(), destFd)
+        }
         val resultArr = if (isEpub) {
             val chapters = if (includeSections) extractEpubChapters(context, sourceFd) else emptyList()
             val arr = JSONArray()
@@ -42,18 +44,13 @@ object PdfOutlineReaderWorker {
             totalPages = sections.length()
             arr
         } else {
-            var document: PDDocument? = null
-            try {
-                document = FileInputStream(sourceFd.fileDescriptor).use { PDDocument.load(it, com.pdfchemy.app.jail.JailMemory.settings()) }
+            fun collect(document: PDDocument): JSONArray {
                 val outline = document.documentCatalog.documentOutline
                 val arr = JSONArray()
                 if (outline != null) {
                     appendBookmarks(document, outline, arr)
                 }
                 totalPages = document.numberOfPages
-                if (!includeSections) {
-                    PdfPageLabelReader.read(document, totalPages).forEach { (page, label) -> labels.put(page.toString(), label) }
-                }
                 if (includeSections) {
                     val digitalText = PdfTextExtractorWorker.extractAllPagesText(document)
                     val textPages = if (ocrMissingText) {
@@ -67,14 +64,17 @@ object PdfOutlineReaderWorker {
                         sections.put(JSONObject().put("pageNumber", index + 1).put("title", JSONObject.NULL).put("paragraphs", paragraphs))
                     }
                 }
-                arr
-            } finally {
-                try { document?.close() } catch(_: Exception){}
+                return arr
             }
+            FileInputStream(sourceFd.fileDescriptor).use { PDDocument.load(it, com.pdfchemy.app.jail.JailMemory.settings()) }.use(::collect)
         }
         
         val resultString = JSONObject().put("sections", sections).put("bookmarks", if (isEpub) JSONArray() else resultArr)
-            .put("isScannedOnly", scannedOnly).put("totalPages", totalPages).put("pageLabels", labels).toString()
+            .put("isScannedOnly", scannedOnly).put("totalPages", totalPages).put("pageLabels", JSONObject()).toString()
+        return writeResult(resultString, destFd)
+    }
+
+    private fun writeResult(resultString: String, destFd: ParcelFileDescriptor?): String {
         JailQuotas.enforceStringLength(resultString, JailQuotas.MAX_TEXT_BYTES, "Reflow document")
         if (destFd != null) {
             com.pdfchemy.app.jail.boundedFileOutput(destFd.fileDescriptor).use { output ->
@@ -85,10 +85,22 @@ object PdfOutlineReaderWorker {
         return JailQuotas.enforceResultSize(resultString)
     }
 
+    internal fun navigation(document: PDDocument): JSONObject {
+        val pages = document.numberOfPages
+        require(pages in 1..com.pdfchemy.app.security.SecurityLimits.MAX_PAGE_COUNT)
+        val bookmarks = JSONArray()
+        document.documentCatalog.documentOutline?.let { appendBookmarks(document, it, bookmarks) }
+        val labels = JSONObject()
+        PdfPageLabelReader.read(document, pages).forEach { (page, label) -> labels.put(page.toString(), label) }
+        return JSONObject().put("sections", JSONArray()).put("bookmarks", bookmarks)
+            .put("isScannedOnly", false).put("totalPages", pages).put("pageLabels", labels)
+    }
+
     private fun buildPageIndexMap(document: PDDocument): Map<COSDictionary, Int> {
         val map = mutableMapOf<COSDictionary, Int>()
         var count = 0
         for (page in document.pages) {
+            require(count < com.pdfchemy.app.security.SecurityLimits.MAX_PAGE_COUNT)
             map[page.cosObject] = count
             count++
         }
@@ -109,6 +121,9 @@ object PdfOutlineReaderWorker {
             val bookmark = JSONObject()
                 .put("title", (item.title ?: "Untitled").take(256))
                 .put("pageNumber", (page?.let { pageIndices[it.cosObject] } ?: 0) + 1)
+            if (depth > JailQuotas.MAX_OUTLINE_CHILD_DEPTH) {
+                bookmark.put("extraDepth", depth - JailQuotas.MAX_OUTLINE_CHILD_DEPTH)
+            }
             target.put(bookmark)
             item.nextSibling?.let { pending.addLast(Pending(it, target, depth)) }
             item.firstChild?.let { child ->
@@ -117,8 +132,9 @@ object PdfOutlineReaderWorker {
                     bookmark.put("children", children)
                     pending.addLast(Pending(child, children, depth + 1))
                 } else {
-                    // Keep deeper destinations in reading order at the last representable level.
-                    pending.addLast(Pending(child, target, depth))
+                    // Keep the wire tree shallow while retaining preorder and logical parents.
+                    val nextDepth = (depth + 1).coerceAtMost(JailQuotas.MAX_READER_OUTLINE_DEPTH)
+                    pending.addLast(Pending(child, target, nextDepth))
                 }
             }
         }

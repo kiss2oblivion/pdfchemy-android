@@ -463,9 +463,10 @@
 <string name="select_pdf_for_ocr">اختيار مستند PDF</string>
 <string name="ocr_processing_generic">جاري تحليل والتعرف على النصوص…</string>
 <string name="action_create_searchable_pdf">إنشاء PDF قابل للبحث</string>
-<string name="title_ocr_success">تم إنشاء PDF قابل للبحث بنجاح!</string>
-<string name="desc_ocr_success">تمت إضافة طبقة نصية شفافة تتيح تحديد ونسخ والبحث في النصوص.</string>
+<string name="title_ocr_success">تم حفظ نسخة التعرف الضوئي</string>
+<string name="desc_ocr_success">أُضيف نص  %1$d\nالنص الموجود فقط  %2$d\nلم يُكتشف نص  %3$d\nخارج التحديد  %4$d</string>
 <string name="error_ocr_failed">فشل التعرف الضوئي على الحروف.</string>
+<string name="error_ocr_page">توقف التعرف على النص في الصفحة %1$d. لم يتم حفظ نسخة.\nصفحات فشلت معالجتها  %2$d\nلم تتم معالجتها  %3$d\nتم التعرف على النص  %4$d\nنص موجود  %5$d\nلم يُكتشف نص  %6$d\nخارج التحديد  %7$d</string>
 <string name="history_searchable_ocr_pdf">ملف PDF قابل للبحث</string>
 <string name="tool_redact">طمس</string>
 <string name="menu_reflow_reader">قارئ النصوص المرن والفهرس</string>
@@ -1077,7 +1078,7 @@
     <string name="error_storage_recovery">The output could not be saved. Free some storage or choose another folder, then try again.</string>
     <string name="error_password_recovery">This PDF requires a password. Unlock it with the correct password before continuing.</string>
     <string name="redaction_preview_patterns">Find and review selected patterns</string>
-    <string name="ocr_pages_completed">Recognized %1$d of %2$d pages</string>
+    <string name="ocr_pages_completed">تمت معالجة %1$d من أصل %2$d صفحة</string>
     <string name="ocr_saving_pdf">Saving searchable PDF…</string>
     <string name="table_extractor_error_save">فشل حفظ ملف CSV.</string>
     <string name="table_extractor_error_extract">فشل استخراج البيانات الجدولية من المستند.</string>

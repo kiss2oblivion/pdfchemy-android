@@ -14,6 +14,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
@@ -667,19 +669,28 @@ fun ScanPdfScreen(
 
     if (showPageEditor && selectedBitmap != null) {
         val margins = ScanPageEditor.CropMargins(cropLeft, cropTop, cropRight, cropBottom)
-        val editedPreview by produceState<Bitmap?>(null, selectedBitmap, margins, editRotation) {
-            value = null
-            value = withContext(Dispatchers.Default) {
-                ScanPageEditor.transform(selectedBitmap, margins, editRotation)
+        val turns = editRotation
+        val preview by key(selectedBitmap, margins, turns) {
+            produceState<Result<Bitmap>?>(null) {
+                value = try {
+                    Result.success(withContext(Dispatchers.Default) {
+                        ScanPageEditor.preview(selectedBitmap, margins, turns)
+                    })
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    Result.failure(error)
+                }
             }
         }
         AlertDialog(
             onDismissRequest = { if (!isProcessing) showPageEditor = false },
             title = { Text(stringResource(R.string.action_crop_rotate_scan)) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Box(modifier = Modifier.fillMaxWidth().height(180.dp), contentAlignment = Alignment.Center) {
-                        editedPreview?.let {
+                        if (preview?.isFailure == true) Text(stringResource(R.string.error_scan_failed))
+                        else preview?.getOrNull()?.let {
                             Image(
                                 bitmap = it.asImageBitmap(),
                                 contentDescription = stringResource(R.string.desc_scan_edit_preview),
@@ -690,27 +701,31 @@ fun ScanPdfScreen(
                     }
                     Text(stringResource(R.string.scan_manual_edit_note), style = MaterialTheme.typography.bodySmall)
                     Text(stringResource(R.string.scan_crop_margin_left, (cropLeft * 100).toInt()), style = MaterialTheme.typography.labelSmall)
-                    Slider(value = cropLeft, onValueChange = { cropLeft = it }, valueRange = 0f..0.4f)
+                    Slider(enabled = !isProcessing, value = cropLeft, onValueChange = { cropLeft = it }, valueRange = 0f..0.4f)
                     Text(stringResource(R.string.scan_crop_margin_top, (cropTop * 100).toInt()), style = MaterialTheme.typography.labelSmall)
-                    Slider(value = cropTop, onValueChange = { cropTop = it }, valueRange = 0f..0.4f)
+                    Slider(enabled = !isProcessing, value = cropTop, onValueChange = { cropTop = it }, valueRange = 0f..0.4f)
                     Text(stringResource(R.string.scan_crop_margin_right, (cropRight * 100).toInt()), style = MaterialTheme.typography.labelSmall)
-                    Slider(value = cropRight, onValueChange = { cropRight = it }, valueRange = 0f..0.4f)
+                    Slider(enabled = !isProcessing, value = cropRight, onValueChange = { cropRight = it }, valueRange = 0f..0.4f)
                     Text(stringResource(R.string.scan_crop_margin_bottom, (cropBottom * 100).toInt()), style = MaterialTheme.typography.labelSmall)
-                    Slider(value = cropBottom, onValueChange = { cropBottom = it }, valueRange = 0f..0.4f)
+                    Slider(enabled = !isProcessing, value = cropBottom, onValueChange = { cropBottom = it }, valueRange = 0f..0.4f)
                 }
             },
             confirmButton = {
                 Button(
-                    enabled = !isProcessing && (!margins.isIdentity || editRotation != 0),
+                    enabled = !isProcessing && preview?.isSuccess == true && (!margins.isIdentity || turns != 0),
                     onClick = {
                         isProcessing = true
                         coroutineScope.launch {
                             try {
                                 val updated = withContext(Dispatchers.Default) {
-                                    ScanPageEditor.transform(selectedBitmap, margins, editRotation)
+                                    ScanPageEditor.transform(selectedBitmap, margins, turns)
                                 }
+                                currentCoroutineContext().ensureActive()
+                                check(scannedBitmaps.getOrNull(selectedIndex) === selectedBitmap)
                                 scannedBitmaps = scannedBitmaps.toMutableList().also { it[selectedIndex] = updated }
                                 showPageEditor = false
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
                             } catch (_: Exception) {
                                 viewModel.notifyError(context.getString(R.string.error_scan_failed))
                             } finally {

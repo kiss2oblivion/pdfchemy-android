@@ -335,10 +335,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.value = state
     }
 
-    val editorSession = com.pdfchemy.app.logic.EditorSession()
-    var editorUri: Uri? = null
-    var editorSourceUri: Uri? = null
-    var editorPage = 0
+    internal var quickFillDraft: QuickFillDraft? = null
+    private val inactiveEditor = com.pdfchemy.app.logic.EditorSession()
+    val editorSession get() = editorDocument?.session ?: inactiveEditor
+    // Never persist a capability, draft, or provider grant in saved instance state.
+    internal var editorDocument: ReadyEditor? = null
+        private set
+    val editorUri: Uri? get() = editorDocument?.source
+    val editorSourceUri: Uri? get() = editorDocument?.entry
+    internal val editorSnapshotId: String? get() = editorDocument?.id
+
+    internal fun acceptEditor(document: ReadyEditor) {
+        if (editorDocument === document) return
+        closeEditor(editorDocument)
+        editorDocument = document
+    }
+
+    internal fun closeEditor(document: ReadyEditor?) {
+        if (document == null || document !== editorDocument) return
+        editorDocument = null
+        document.session.clear()
+        document.snapshot.discard(document.source)
+    }
+
     data class ReaderPosition(val page: Int, val offset: Int)
     internal data class ReaderSearchSession(val uri: Uri, val query: String, val submitted: Boolean, val matchIndex: Int)
     internal var readerSearchSession: ReaderSearchSession? = null
@@ -429,6 +448,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     internal var onClearedWriterJoinTimeoutMs: Long = 3000L
 
     override fun onCleared() {
+        quickFillDraft?.close()
+        quickFillDraft = null
+        closeEditor(editorDocument)
         clearScanDraft()
         super.onCleared()
         exitReader()
@@ -653,7 +675,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         data class Success(val title: String, val message: String, val outputUris: List<Uri> = emptyList(), val outputFolderUri: Uri? = null) : UiState()
         data class Warning(val title: String, val message: String, val outputUris: List<Uri> = emptyList()) : UiState()
-        data class Error(val message: String, val technicalDetails: String? = null) : UiState()
+        data class Error(
+            val message: String,
+            val technicalDetails: String? = null,
+            val ocrReport: com.pdfchemy.app.logic.OcrPageFailure? = null
+        ) : UiState()
     }
 
     data class BatchCompressionItem(
@@ -803,15 +829,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             activeJob = viewModelScope.launch {
             _uiState.value = UiState.Processing()
 
+            val compressionQuality = _compressionQuality.value
+            val useGrayscale = _useGrayscale.value
+            val useLossless = _useLossless.value
+            val stripMetadata = _stripMetadata.value
+            val targetMb = _targetMb.value
             val result = PdfCompressor.compressPdf(
                 context = context,
                 sourceUri = sourceUri,
                 destUri = destUri,
-                quality = _compressionQuality.value,
-                useGrayscale = _useGrayscale.value,
-                useLossless = _useLossless.value,
-                stripMetadata = _stripMetadata.value,
-                targetMb = _targetMb.value
+                quality = compressionQuality,
+                useGrayscale = useGrayscale,
+                useLossless = useLossless,
+                stripMetadata = stripMetadata,
+                targetMb = targetMb
             )
 
             result.onSuccess { report ->
@@ -822,7 +853,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _warning.value = context.getString(R.string.msg_compress_warning_signature)
                 }
 
-                val compressedSize = try {
+                val compressedSize = if (report.achievedBytes > 0L) report.achievedBytes else try {
                     context.contentResolver.openFileDescriptor(destUri, "r")?.use { it.statSize } ?: -1L
                 } catch (e: Exception) {
                     if (e is kotlinx.coroutines.CancellationException) throw e
@@ -852,15 +883,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         append(context.getString(R.string.msg_compress_original_size, formatSize(originalSize)))
                         append(context.getString(R.string.msg_compress_compressed_size, formatSize(compressedSize)))
                         append(context.getString(R.string.msg_compress_settings_used))
-                        if (_targetMb.value != null) {
-                            append(context.getString(R.string.msg_compress_target_size, _targetMb.value.toString()))
-                            append(context.getString(R.string.msg_compress_auto_optimized))
+                        if (targetMb != null) {
+                            append(context.getString(R.string.msg_compress_target_size, targetMb.toString()))
                         } else {
-                            append(context.getString(R.string.msg_compress_quality_preset, (compressionQuality.value * 100).toInt()))
+                            append(context.getString(R.string.msg_compress_quality_preset, (compressionQuality * 100).toInt()))
                         }
-                        append(context.getString(R.string.msg_compress_grayscale, if (useGrayscale.value) context.getString(R.string.msg_compress_enabled) else context.getString(R.string.msg_compress_disabled)))
-                        append(context.getString(R.string.msg_compress_lossless_zip, if (useLossless.value) context.getString(R.string.msg_compress_enabled) else context.getString(R.string.msg_compress_disabled)))
-                        append(context.getString(R.string.msg_compress_metadata_removed, if (stripMetadata.value) context.getString(R.string.value_yes) else context.getString(R.string.value_no)))
+                        append(context.getString(R.string.msg_compress_grayscale, if (useGrayscale) context.getString(R.string.msg_compress_enabled) else context.getString(R.string.msg_compress_disabled)))
+                        append(context.getString(R.string.msg_compress_lossless_zip, if (useLossless) context.getString(R.string.msg_compress_enabled) else context.getString(R.string.msg_compress_disabled)))
+                        append(context.getString(R.string.msg_compress_metadata_removed, if (stripMetadata) context.getString(R.string.value_yes) else context.getString(R.string.value_no)))
                     } else {
                         append(context.getString(R.string.msg_compress_success))
                     }
@@ -869,7 +899,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (report.targetMissed) {
                     _uiState.value = UiState.Warning(
                         context.getString(R.string.title_target_size_unreachable),
-                        context.getString(R.string.msg_compress_limit_reached, _targetMb.value.toString()) + reductionDetails,
+                        context.getString(R.string.msg_compress_limit_reached, targetMb.toString()) + reductionDetails,
                         listOf(destUri)
                     )
                 } else {
@@ -2116,7 +2146,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.value = UiState.Processing(R.string.ocr_processing_generic)
             activeJob = viewModelScope.launch {
             try {
-                val success = com.pdfchemy.app.logic.PdfOcrEngine.createSearchablePdf(
+                val result = com.pdfchemy.app.logic.PdfOcrEngine.createSearchablePdf(
                     context = context,
                     sourceUri = sourceUri,
                     destUri = destUri,
@@ -2136,7 +2166,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 )
                 withContext(Dispatchers.Main) {
-                    if (success) {
+                    if (!ocrProgressRequests.isCurrent(progressTicket)) return@withContext
+                    ocrProgressRequests.invalidate()
+                    if (result != null) {
                         recordHistoryAsync(
                             destUri,
                             context.getString(R.string.history_searchable_ocr_pdf),
@@ -2145,18 +2177,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         refreshHistory()
                         _uiState.value = UiState.Success(
                             context.getString(R.string.title_ocr_success),
-                            context.getString(R.string.desc_ocr_success),
+                            context.getString(R.string.desc_ocr_success, result.recognized, result.existing,
+                                result.noText, result.skipped),
                             listOf(destUri)
                         )
                     } else {
                         _uiState.value = UiState.Error(context.getString(R.string.error_ocr_failed))
                     }
-                    onComplete(success)
+                    onComplete(result != null)
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 withContext(Dispatchers.Main) {
-                    _uiState.value = UiState.Error(e.message ?: context.getString(R.string.msg_error_unknown))
+                    if (!ocrProgressRequests.isCurrent(progressTicket)) return@withContext
+                    ocrProgressRequests.invalidate()
+                    val message = if (e is com.pdfchemy.app.logic.OcrPageFailure) {
+                        ErrorPresentation.ocrPageMessage(context, e)
+                    } else context.getString(R.string.error_ocr_failed)
+                    _uiState.value = UiState.Error(message, ocrReport = e as? com.pdfchemy.app.logic.OcrPageFailure)
                     onComplete(false)
                 }
             }
@@ -2303,6 +2341,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         destUri: Uri,
         format: com.pdfchemy.app.logic.OfficeFormat,
         powerPointEditableText: Boolean = false,
+        wordRecognizeScans: Boolean = true,
+        wordPageImages: Boolean = false,
+        presentationGraphics: Boolean = false,
         onComplete: (Boolean) -> Unit
     ) {
         tryAdmitOperation(onReject = { onComplete(false) }) {
@@ -2310,10 +2351,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.value = UiState.Processing()
             activeJob = viewModelScope.launch {
             val result = when (format) {
-                com.pdfchemy.app.logic.OfficeFormat.WORD -> com.pdfchemy.app.logic.OfficeExportEngine.exportToWord(context, sourceUri, destUri)
+                com.pdfchemy.app.logic.OfficeFormat.WORD -> com.pdfchemy.app.logic.OfficeExportEngine.exportToWord(
+                    context, sourceUri, destUri, recognizeScans = wordRecognizeScans, pageImages = wordPageImages
+                )
                 com.pdfchemy.app.logic.OfficeFormat.EXCEL -> com.pdfchemy.app.logic.OfficeExportEngine.exportToExcel(context, sourceUri, destUri)
                 com.pdfchemy.app.logic.OfficeFormat.POWERPOINT -> com.pdfchemy.app.logic.OfficeExportEngine.exportToPowerPoint(
-                    context, sourceUri, destUri, editableText = powerPointEditableText
+                    context, sourceUri, destUri, editableText = powerPointEditableText,
+                    includeGraphics = presentationGraphics
                 )
             }
             withContext(Dispatchers.Main) {
@@ -2575,6 +2619,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         }
+    }
+
+    fun notifyRecoveryWarning(title: String, coverage: String, output: Uri) {
+        markOutputPublished(output)
+        com.pdfchemy.app.logic.OutputPolicy.markPublished(output)
+        _uiState.value = UiState.Warning(title, coverage, listOf(output))
+        recordHistoryAsync(output, title, coverage)
     }
 
     fun notifySuccess(title: String, message: String, outputUri: Uri? = null) {

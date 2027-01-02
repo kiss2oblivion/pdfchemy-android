@@ -38,8 +38,11 @@
     <string name="visual_diff_preview_unavailable">無法預覽。</string>
     <string name="compare_inconclusive_count">無法進行視覺比對的頁數：%1$d</string>
     <string name="banner_office_exporter_desc">在本機將 PDF 轉換為 Word、Excel 或 PowerPoint。</string>
-    <string name="info_word_export">將標題、段落、粗體文字、圖片及原始頁面尺寸匯出為 Word 檔案 (.docx)。複雜的版面與樣式可能不同。</string>
-    <string name="info_excel_export">每頁建立一張 Excel 工作表 (.xlsx)，保留儲存格位置與辨識出的數值。不保留合併儲存格及複雜樣式。</string>
+    <string name="info_word_export">將可編輯的文字、簡單表格和圖片匯出至 Word。版面配置可能有所不同。OCR 會將整頁掃描影像替換為辨識出的文字。如需保留掃描影像，請關閉 OCR。</string>
+    <string name="info_word_page_images">將每個 PDF 頁面以圖片形式插入 Word。無法單獨編輯文字和圖案。大頁面上的細節可能會變得模糊。</string>
+    <string name="pptx_include_images">包含圖片</string>
+    <string name="info_pptx_hybrid">盡可能保留可編輯的文字和個別圖片。掃描文件、旋轉的頁面、向量圖形及重疊文字可能需要將整頁轉換為一張圖片。</string>
+    <string name="info_excel_export">每頁產生一個工作表。清晰的表格框線有助於保留合併儲存格。請核對欄、值和格式。</string>
     <string name="info_pptx_export">每頁以圖片形式放入一張 PowerPoint 投影片 (.pptx)。無法編輯文字和物件。</string>
     <string name="pptx_page_images">頁面圖片</string>
     <string name="pptx_editable_text">可編輯文字</string>
@@ -80,6 +83,8 @@
     <string name="linearize_header_inconsistent">不一致</string>
     <string name="linearize_header_missing">不存在</string>
     <string name="ocr_info_body">在所選頁面中沒有可讀文字的頁面加入隱形文字層。保留原始內容，使用內建離線模型。</string>
+    <string name="ocr_include_mixed">包含混合頁面</string>
+    <string name="ocr_mixed_body">離線辨識現有文字區域之外的可見文字，保留原有 OCR 層。較小或重疊的文字可能會遺漏。</string>
     <string name="ocr_page_range_label">OCR 頁碼</string>
     <string name="ocr_page_range_hint">留空表示全部，或輸入範圍，例如 1-3, 5</string>
     <string name="ocr_quality_label">OCR 算繪品質</string>
@@ -87,4 +92,6 @@
     <string name="saved_scans_title">已儲存的掃描檔</string>
     <string name="saved_scans_description">開啟掃描器儲存的 PDF</string>
     <string name="saved_scans_empty">此裝置尚無已儲存的掃描檔。</string>
+    <string name="scan_rename">重新命名</string>
+    <string name="scan_confirm_delete">要刪除此私人掃描檔嗎？</string>
 </resources>

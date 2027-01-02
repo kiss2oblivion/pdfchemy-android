@@ -9,6 +9,57 @@ import org.junit.Test
 
 class PdfDiffEngineTest {
 
+    @Test fun physicalGeometryIsIndependentOfPixelEquality() {
+        val box = CompareBox(0.0, 0.0, 400.0, 600.0)
+        val a = CompareGeometry(box, box, 0, 1.0)
+        assertTrue(!CompareSampling.changed(a, a.copy(media = box.copy(right = 400.009))))
+        assertTrue(CompareSampling.changed(a, a.copy(media = box.copy(right = 400.011))))
+        assertTrue(CompareSampling.changed(a, a.copy(crop = box.copy(left = 1.0))))
+        assertTrue(CompareSampling.changed(a, a.copy(rotation = 180)))
+        assertTrue(CompareSampling.changed(a, a.copy(userUnit = 2.0)))
+        assertTrue(!CompareSampling.sufficient(a, 399, 600))
+        assertTrue(CompareSampling.sufficient(a.copy(rotation = 90), 600, 400))
+        val page = PageDiffResult(0, 0f, null, emptyList(), emptyList(), geometryChanged = true)
+        assertTrue(page.isModified() && !page.isIdentical())
+    }
+
+    @Test fun onlyRepeatedSharedLabelsNeedAdditionalImages() {
+        val left = listOf("", "Unique", "Attachment", "Other", "Other", "Missing", "Missing")
+        val right = listOf(" ", "Unique", " Attachment ", "Attachment", "Other", "New", "New")
+        val shared = setOf("Attachment", "Other")
+        assertEquals(shared, CompareSampling.repeatedText(left, right))
+        assertEquals(shared, CompareSampling.repeatedText(right, left))
+        assertTrue(CompareSampling.repeatedText(emptyList(), left).isEmpty())
+    }
+
+    @Test fun identicalThumbnailsCannotTurnDifferentHeadingsIntoMoves() {
+        val alignment = PdfDiffEngine.alignPagesChecked(
+            listOf("Green", "Blue", "Old"), listOf("New", "Green", "Blue"),
+            listOf(intArrayOf(1), intArrayOf(2), intArrayOf(3)),
+            listOf(intArrayOf(3), intArrayOf(1), intArrayOf(2))
+        ) {}
+        assertTrue(alignment.none { it.reordered })
+        assertEquals(listOf(null, 0, 1, 2), alignment.map { it.doc1PageIndex })
+        assertEquals(listOf(0, 1, 2, null), alignment.map { it.doc2PageIndex })
+    }
+
+    @Test fun scannedPagesAlignAcrossInsertionAndReorder() {
+        fun match(vararg ids: Int) = PdfDiffEngine.alignPagesChecked(
+            List(2) { "" }, List(ids.size) { "" }, listOf(intArrayOf(1), intArrayOf(2)),
+            ids.map { intArrayOf(it) }
+        ) {}
+        val insertion = match(3, 1, 2)
+        assertEquals(listOf(null, 0, 1), insertion.map { it.doc1PageIndex })
+        assertEquals(listOf(0, 1, 2), insertion.map { it.doc2PageIndex })
+        val reordered = match(2, 1)
+        assertEquals(2, reordered.size)
+        assertEquals(mapOf(0 to 1, 1 to 0), reordered.associate { it.doc1PageIndex to it.doc2PageIndex })
+        assertTrue(reordered.any { it.reordered })
+        assertThrows(kotlinx.coroutines.CancellationException::class.java) {
+            PdfDiffEngine.alignPagesChecked(listOf(""), listOf("")) { throw kotlinx.coroutines.CancellationException() }
+        }
+    }
+
     @Test fun rangesPreservePhysicalIndicesAndRejectInvalidInput() {
         assertEquals(2..4, PdfDiffEngine.parseRange("3-5", 10, 1))
         assertEquals(8..8, PdfDiffEngine.parseRange("9", 10, 1))
