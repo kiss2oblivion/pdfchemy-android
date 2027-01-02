@@ -61,6 +61,8 @@ class ReaderTimingDeviceTest {
         effectContext = kotlinx.coroutines.test.StandardTestDispatcher()
     )
 
+    private val timingEnabled = InstrumentationRegistry.getArguments().getString("readerTiming") == "true"
+
     private fun fixture(
         context: Context, pages: Int, mib: Int, navigation: Boolean = false, marker: Boolean = false,
         extraBookmarks: Int = 0, groupBookmarks: Boolean = false, password: String? = null
@@ -141,7 +143,7 @@ class ReaderTimingDeviceTest {
      * Hold a warm binding throughout so cold process startup cannot favour the session. */
     @Test fun interleavedRendererCostAndPixelParity() {
         val ctx = compose.activity
-        val expanded = InstrumentationRegistry.getArguments().getString("readerTiming") == "true"
+        val expanded = timingEnabled
         val count = if (expanded) 300 else 4
         val input = fixture(ctx, count, if (expanded) 96 else 1)
         try {
@@ -197,7 +199,7 @@ class ReaderTimingDeviceTest {
     /** Measure only synthetic input. Keep the same admission order as Reader startup. */
     @Test fun countedSessionMatchesSeparateCountAndFirstFrame() = runBlocking<Unit> {
         val ctx = compose.activity
-        val expanded = InstrumentationRegistry.getArguments().getString("readerTiming") == "true"
+        val expanded = timingEnabled
         val inputs = if (expanded) listOf(10 to 1, 100 to 16, 300 to 96) else listOf(10 to 1)
         for ((pages, mib) in inputs) {
             val file = fixture(ctx, pages, mib, navigation = true)
@@ -239,7 +241,7 @@ class ReaderTimingDeviceTest {
 
     @Test fun startupStageCostsWithNavigation() = runBlocking<Unit> {
         val ctx = compose.activity
-        val expanded = InstrumentationRegistry.getArguments().getString("readerTiming") == "true"
+        val expanded = timingEnabled
         val inputs = if (expanded) listOf(10 to 1, 100 to 16, 300 to 96) else listOf(10 to 1)
         for ((pages, mib) in inputs) {
             val file = fixture(ctx, pages, mib, navigation = true)
@@ -281,7 +283,7 @@ class ReaderTimingDeviceTest {
 
     @Test fun inspectedReaderMatchesSeparateAuditCountAndOutline() = runBlocking<Unit> {
         val ctx = compose.activity
-        val expanded = InstrumentationRegistry.getArguments().getString("readerTiming") == "true"
+        val expanded = timingEnabled
         val inputs = if (expanded) listOf(10 to 1, 100 to 16, 300 to 96) else listOf(10 to 1)
         for ((pages, mib) in inputs) {
             val file = fixture(ctx, pages, mib, navigation = true)
@@ -422,29 +424,6 @@ class ReaderTimingDeviceTest {
         }
     }
 
-    @Test fun largeReaderInputsPassBothAuditAndNativePageCount() = runBlocking<Unit> {
-        val ctx = compose.activity
-        val failures = mutableListOf<Int>()
-        for ((pages, mib) in listOf(100 to 8, 100 to 16, 300 to 96)) {
-            val file = fixture(ctx, pages, mib)
-            try {
-                val lease = DocumentStager.stageDocumentWithLease(ctx, Uri.fromFile(file))
-                try {
-                    val uri = lease.document.uri
-                    val auditStart = now()
-                    val report = PdfSanitizerEngine.auditDocumentThreats(ctx, uri)
-                    val auditMs = millis(auditStart)
-                    // Independent diagnostic only. Never hand a failed audit to the Reader.
-                    val count = PdfEditor.getPageCount(ctx, uri)
-                    log("startup mib=$mib pages=$pages actual=$count parseFailed=${report.parseFailed} " +
-                        "clean=${report.isClean} auditMs=$auditMs")
-                    if (!report.isClean || report.isEncrypted || report.parseFailed || count != pages) failures.add(mib)
-                } finally { lease.discard() }
-            } finally { file.delete() }
-        }
-        assertTrue("Unexpected audit or count for $failures MiB", failures.isEmpty())
-    }
-
     @Test fun startupKeepsTheLastDestinationAndRejectsLargeActiveDocuments() = runBlocking<Unit> {
         val ctx = compose.activity
         for (marker in listOf(false, true)) {
@@ -514,7 +493,7 @@ class ReaderTimingDeviceTest {
             if (key == "offset_$id") offsets.add(store.getInt(key, -1))
         }
         var watching = false
-        val thread = HandlerThread("ScrollFrames").apply { start() }
+        val thread = if (timingEnabled) HandlerThread("ScrollFrames").apply { start() } else null
         val names = listOf("delay", "input", "animation", "layout", "draw", "sync", "commands", "swap")
         val stages = intArrayOf(FrameMetrics.UNKNOWN_DELAY_DURATION, FrameMetrics.INPUT_HANDLING_DURATION,
             FrameMetrics.ANIMATION_DURATION, FrameMetrics.LAYOUT_MEASURE_DURATION, FrameMetrics.DRAW_DURATION,
@@ -570,8 +549,10 @@ class ReaderTimingDeviceTest {
             }
             compose.runOnIdle {
                 prefs.registerOnSharedPreferenceChangeListener(changes)
-                ctx.window.addOnFrameMetricsAvailableListener(listener, Handler(thread.looper))
-                watching = true
+                if (thread != null) {
+                    ctx.window.addOnFrameMetricsAvailableListener(listener, Handler(thread.looper))
+                    watching = true
+                }
             }
             surface.performTouchInput {
                 if (horizontalZoom) advanceEventTime(500)
@@ -587,19 +568,21 @@ class ReaderTimingDeviceTest {
             log("offsets mib=$mib values=${positions.joinToString(",") { it.offset.toString() }}")
             val last = positions.last()
             val moving = compose.runOnIdle { offsets.size }
-            val samples = frames.toList()
-            val elapsed = samples.map { it.last() }.sorted()
-            if (samples.isNotEmpty()) {
-                log("stagesUs mib=$mib " + names.mapIndexed { i, name ->
-                    val values = samples.map { it[i] }.sorted()
-                    "$name=${values[(values.size - 1) / 2] / 1000}"
-                }.joinToString(" "))
+            if (timingEnabled) {
+                val samples = frames.toList()
+                val elapsed = samples.map { it.last() }.sorted()
+                if (samples.isNotEmpty()) {
+                    log("stagesUs mib=$mib " + names.mapIndexed { i, name ->
+                        val values = samples.map { it[i] }.sorted()
+                        "$name=${values[(values.size - 1) / 2] / 1000}"
+                    }.joinToString(" "))
+                }
+                fun percentile(fraction: Double): Long = if (elapsed.isEmpty()) -1L
+                    else elapsed[((elapsed.size - 1) * fraction).toInt()] / 1000
+                log("drag mib=$mib persist=$persist exit=$exitDuringDrag distinct=${positions.distinct().size} " +
+                    "last=${last.offset} changes=$moving frames=${elapsed.size} p50Us=${percentile(.5)} " +
+                    "p95Us=${percentile(.95)} over16ms=${elapsed.count { it > 16_666_667 }}")
             }
-            fun percentile(fraction: Double): Long = if (elapsed.isEmpty()) -1L
-                else elapsed[((elapsed.size - 1) * fraction).toInt()] / 1000
-            log("drag mib=$mib persist=$persist exit=$exitDuringDrag distinct=${positions.distinct().size} " +
-                "last=${last.offset} changes=$moving frames=${elapsed.size} p50Us=${percentile(.5)} " +
-                "p95Us=${percentile(.95)} over16ms=${elapsed.count { it > 16_666_667 }}")
             assertEquals(0, last.page)
             if (horizontalZoom) {
                 // At 2.5x the first 15% of the viewport reaches the canvas edge.
@@ -636,6 +619,21 @@ class ReaderTimingDeviceTest {
             assertEquals(if (persist) listOf(last.offset) else emptyList<Int>(), offsets)
             assertEquals(if (persist) last.offset else 0, offset())
             assertEquals(last, live())
+
+            // The caller still owns this lease. Check each input size once, after
+            // measuring the UI so the independent audit cannot warm up startup.
+            if (persist && !exitDuringDrag && !horizontalZoom) {
+                runBlocking {
+                    val auditStart = now()
+                    val report = PdfSanitizerEngine.auditDocumentThreats(ctx, uri)
+                    val auditMs = millis(auditStart)
+                    assertTrue("Unexpected audit for $mib MiB", report.isClean && !report.isEncrypted && !report.parseFailed)
+                    val count = PdfEditor.getPageCount(ctx, uri)
+                    assertEquals("Native page count for $mib MiB", pages, count)
+                    log("startup mib=$mib pages=$pages actual=$count parseFailed=${report.parseFailed} " +
+                        "clean=${report.isClean} auditMs=$auditMs")
+                }
+            }
         } finally {
             compose.runOnUiThread {
                 prefs.unregisterOnSharedPreferenceChangeListener(changes)
@@ -644,7 +642,7 @@ class ReaderTimingDeviceTest {
                 model.exitReader()
             }
             compose.waitForIdle()
-            thread.quitSafely()
+            thread?.quitSafely()
             lease.discard()
             input.delete()
             prefs.edit().apply {
@@ -664,9 +662,9 @@ class ReaderTimingDeviceTest {
 
     @Test fun consecutiveUncachedReaderPages() {
         val ctx = compose.activity
-        val expanded = InstrumentationRegistry.getArguments().getString("readerTiming") == "true"
+        val expanded = timingEnabled
         val cases = if (expanded) listOf(10 to 1, 100 to 16, 300 to 96) else listOf(3 to 0)
-        val monitorThread = HandlerThread("ReaderFrames").apply { start() }
+        val monitorThread = if (timingEnabled) HandlerThread("ReaderFrames").apply { start() } else null
         val frames = ConcurrentLinkedQueue<Long>()
         val observer = Window.OnFrameMetricsAvailableListener { _, metrics, _ ->
             val duration = metrics.getMetric(FrameMetrics.TOTAL_DURATION)
@@ -677,7 +675,9 @@ class ReaderTimingDeviceTest {
         lateinit var cache: BoundedPageBitmapCache
         lateinit var gate: ReaderRenderGate
         lateinit var session: ReaderSession
-        compose.runOnUiThread { ctx.window.addOnFrameMetricsAvailableListener(observer, Handler(monitorThread.looper)) }
+        if (monitorThread != null) {
+            compose.runOnUiThread { ctx.window.addOnFrameMetricsAvailableListener(observer, Handler(monitorThread.looper)) }
+        }
         try {
             compose.setContent {
                 MaterialTheme {
@@ -746,10 +746,14 @@ class ReaderTimingDeviceTest {
                 } finally { input.delete() }
             }
         } finally {
-            compose.runOnUiThread { ctx.window.removeOnFrameMetricsAvailableListener(observer) }
-            monitorThread.quitSafely()
+            if (monitorThread != null) {
+                compose.runOnUiThread { ctx.window.removeOnFrameMetricsAvailableListener(observer) }
+                monitorThread.quitSafely()
+            }
         }
     }
 
-    private fun log(line: String) = Log.i("UiEvidence", "readerTiming $line")
+    private fun log(line: String) {
+        if (timingEnabled) Log.i("UiEvidence", "readerTiming $line")
+    }
 }

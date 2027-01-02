@@ -77,7 +77,12 @@ class AudioServiceLifecycleTest {
             assertEquals(AudioExportState.FAILED, store.getJob(id)!!.state)
             assertTrue(store.getJob(id)!!.error!!.message!!.contains("offline voice"))
             val source = staging.getTextArtifactFile(id)
-            repeat(100) { runCurrent(); if (source.exists()) Thread.sleep(10) }
+            for (attempt in 1..100) {
+                runCurrent()
+                if (!source.exists()) break
+                Thread.sleep(10)
+            }
+            assertFalse("Failed export left the text artifact behind", source.exists())
         } finally {
             controller.destroy(); staging.clearJobStaging(id)
             AudioExportDependencies.forgetDestination(service, id); store.removeJob(id); Dispatchers.resetMain()
@@ -122,9 +127,10 @@ class AudioServiceLifecycleTest {
             service.onStartCommand(Intent().putExtra(AudioExportService.EXTRA_JOB_ID, id.toString()), 0, 1)
             runCurrent()
             shadowOf(ShadowTextToSpeech.getLastTextToSpeechInstance()).onInitListener.onInit(TextToSpeech.SUCCESS)
-            repeat(500) {
+            for (attempt in 1..500) {
                 runCurrent()
-                if (store.getJob(id)!!.state !in AudioExportJobStore.terminalStates) Thread.sleep(10)
+                if (store.getJob(id)!!.state in AudioExportJobStore.terminalStates) break
+                Thread.sleep(10)
             }
             runCurrent()
             assertEquals(store.getJob(id)!!.error?.stackTraceToString(), AudioExportState.COMPLETED, store.getJob(id)!!.state)
@@ -236,9 +242,9 @@ class AudioServiceLifecycleTest {
             service.onStartCommand(Intent().putExtra(AudioExportService.EXTRA_JOB_ID, firstId.toString()), 0, 1)
             runCurrent()
             shadowOf(ShadowTextToSpeech.getLastTextToSpeechInstance()).onInitListener.onInit(TextToSpeech.SUCCESS)
-            repeat(500) {
+            for (attempt in 1..500) {
                 runCurrent()
-                if (service.exportJobForTesting?.isCompleted == true) return@repeat
+                if (service.exportJobForTesting?.isCompleted == true) break
                 Thread.sleep(10)
             }
             runCurrent()
@@ -254,9 +260,10 @@ class AudioServiceLifecycleTest {
             service.onStartCommand(Intent().putExtra(AudioExportService.EXTRA_JOB_ID, secondId.toString()), 0, 2)
             runCurrent()
             shadowOf(ShadowTextToSpeech.getLastTextToSpeechInstance()).onInitListener.onInit(TextToSpeech.SUCCESS)
-            repeat(500) {
+            for (attempt in 1..500) {
                 runCurrent()
-                if (store.getJob(secondId)!!.state !in AudioExportJobStore.terminalStates) Thread.sleep(10)
+                if (store.getJob(secondId)!!.state in AudioExportJobStore.terminalStates) break
+                Thread.sleep(10)
             }
             runCurrent()
             assertEquals(store.getJob(secondId)!!.error?.stackTraceToString(), AudioExportState.COMPLETED, store.getJob(secondId)!!.state)

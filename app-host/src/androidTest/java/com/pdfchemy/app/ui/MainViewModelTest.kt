@@ -1,41 +1,30 @@
 package com.pdfchemy.app.ui
 
-import android.app.Application
 import android.content.Context
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.resetMain
-import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.test.setMain
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
-import java.io.FileOutputStream
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 
-@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(AndroidJUnit4::class)
 class MainViewModelTest {
 
-    private val testDispatcher = StandardTestDispatcher()
     private lateinit var viewModel: MainViewModel
-    private lateinit var application: Application
+    @get:Rule val files = TemporaryFolder(ApplicationProvider.getApplicationContext<Context>().cacheDir)
     private lateinit var context: Context
 
     @Before
@@ -45,84 +34,66 @@ class MainViewModelTest {
         viewModel = MainViewModel(ApplicationProvider.getApplicationContext())
     }
 
-    @After
-    fun tearDown() {
-    }
-
-    @Test
-    fun initialState_isIdle() {
-        assertEquals(MainViewModel.UiState.Idle, viewModel.uiState.value)
+    private suspend fun awaitSuccess(destination: Uri) {
+        val state = withTimeout(30_000) {
+            viewModel.uiState.first { it is MainViewModel.UiState.Success || it is MainViewModel.UiState.Error }
+        }
+        assertTrue("Expected a published result", state is MainViewModel.UiState.Success)
+        assertEquals(listOf(destination), (state as MainViewModel.UiState.Success).outputUris)
     }
 
     @Test
     fun setHapticEnabled_updatesState() {
-        viewModel.setHapticEnabled(false)
-        assertEquals(false, viewModel.isHapticEnabled.value)
-        
-        viewModel.setHapticEnabled(true)
-        assertEquals(true, viewModel.isHapticEnabled.value)
+        val initial = viewModel.isHapticEnabled.value
+        try {
+            viewModel.setHapticEnabled(!initial)
+            assertEquals(!initial, viewModel.isHapticEnabled.value)
+        } finally {
+            viewModel.setHapticEnabled(initial)
+        }
+        assertEquals(initial, viewModel.isHapticEnabled.value)
     }
 
     @Test
-    fun resetState_resetsToIdle() {
-        // Assume some state changes happened
-        viewModel.resetState()
+    fun compressionResetsToIdleWithoutDeletingPublishedOutput() = runBlocking<Unit> {
         assertEquals(MainViewModel.UiState.Idle, viewModel.uiState.value)
-    }
+        val sourceFile = File(files.root, "test_compress.pdf")
+        PDDocument().use { document ->
+            document.addPage(PDPage())
+            document.save(sourceFile)
+        }
 
-    @Test
-    fun compressPdf_updatesUiStateAndReturnsSuccess() = runBlocking<Unit> {
-        // Create dummy PDF
-        val sourceFile = File(context.cacheDir, "test_compress.pdf")
-        val document = PDDocument()
-        document.addPage(PDPage())
-        FileOutputStream(sourceFile).use { document.save(it) }
-        document.close()
-
-        val destFile = File(context.cacheDir, "test_compress_out.pdf")
+        val destFile = File(files.root, "test_compress_out.pdf")
         val destUri = Uri.fromFile(destFile)
 
         viewModel.compressPdf(context, Uri.fromFile(sourceFile), destUri)
-
-        val state = withTimeout(30_000) { viewModel.uiState.filter { it is MainViewModel.UiState.Success || it is MainViewModel.UiState.Error }.first() }
-        
-        assertTrue("Expected Success but got $state", state is MainViewModel.UiState.Success)
-
-        // Cleanup
-        sourceFile.delete()
-        destFile.delete()
+        awaitSuccess(destUri)
+        viewModel.resetState()
+        assertEquals(MainViewModel.UiState.Idle, viewModel.uiState.value)
+        PDDocument.load(destFile).use { assertEquals(1, it.numberOfPages) }
     }
 
     @Test
     fun extractTextFromPdf_updatesUiStateAndReturnsSuccess() = runBlocking<Unit> {
-        val sourceFile = File(context.cacheDir, "test_extract.pdf")
-        val document = PDDocument()
-        val page = PDPage()
-        document.addPage(page)
-        
-        val font = com.tom_roush.pdfbox.pdmodel.font.PDType1Font.HELVETICA
-        com.tom_roush.pdfbox.pdmodel.PDPageContentStream(document, page).use { contentStream ->
-            contentStream.beginText()
-            contentStream.setFont(font, 12f)
-            contentStream.newLineAtOffset(100f, 700f)
-            contentStream.showText("This is a long text to prevent OCR fallback. It must be at least fifty characters long to pass the check.")
-            contentStream.endText()
+        val sourceFile = File(files.root, "test_extract.pdf")
+        val text = "This synthetic contract includes enough digital text to avoid OCR."
+        PDDocument().use { document ->
+            val page = PDPage().also(document::addPage)
+            PDPageContentStream(document, page).use { stream ->
+                stream.beginText()
+                stream.setFont(PDType1Font.HELVETICA, 12f)
+                stream.newLineAtOffset(50f, 700f)
+                stream.showText(text)
+                stream.endText()
+            }
+            document.save(sourceFile)
         }
-        
-        FileOutputStream(sourceFile).use { document.save(it) }
-        document.close()
 
-        val destFile = File(context.cacheDir, "test_extract_out.txt")
+        val destFile = File(files.root, "test_extract_out.txt")
         val destUri = Uri.fromFile(destFile)
 
         viewModel.extractTextFromPdf(context, Uri.fromFile(sourceFile), destUri)
-
-        val state = withTimeout(30_000) { viewModel.uiState.filter { it is MainViewModel.UiState.Success || it is MainViewModel.UiState.Error }.first() }
-        if (state !is MainViewModel.UiState.Success) {
-            throw RuntimeException("Expected Success but got $state")
-        }
-
-        sourceFile.delete()
-        destFile.delete()
+        awaitSuccess(destUri)
+        assertTrue(destFile.readText().contains(text))
     }
 }

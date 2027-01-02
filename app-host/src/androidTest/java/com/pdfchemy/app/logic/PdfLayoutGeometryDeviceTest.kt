@@ -93,7 +93,14 @@ class PdfLayoutGeometryDeviceTest {
                 assertTrue(PdfLayoutEngine.createNUpLayout(context, Uri.fromFile(source), Uri.fromFile(nup), NUpMode.TWO_UP, TargetPaperSize.A4, false))
                 for ((file, isNup) in listOf(resized to false, nup to true)) {
                     // Rotated 90°/270° source pages bake vertical vector text; strip whitespace when checking vector text preservation.
-                    val extracted = PDDocument.load(file).use { PDFTextStripper().getText(it) }
+                    val extracted = PDDocument.load(file).use { document ->
+                        if (!isNup && rotation == 0) {
+                            val box = document.getPage(0).mediaBox
+                            assertEquals(TargetPaperSize.A4.widthPts, box.width, 0.5f)
+                            assertEquals(TargetPaperSize.A4.heightPts, box.height, 0.5f)
+                        }
+                        PDFTextStripper().getText(document)
+                    }
                     assertTrue("Text was rasterized (rot=$rotation nup=$isNup): [$extracted]", extracted.filterNot(Char::isWhitespace).contains("VECTOR"))
                     val actual = PdfEditor.renderPageBitmap(context, Uri.fromFile(file), 0, 600)!!
                     bitmaps += actual

@@ -24,16 +24,10 @@ import org.junit.runner.RunWith
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.security.MessageDigest
-import java.util.UUID
 
 /** FOLLOW-10: serialized field-value identity aliases must not bypass forensic export. */
 @RunWith(AndroidJUnit4::class)
 class FormValueAliasSecurityTest {
-    private companion object {
-        // Keep all routes together without reusing evidence from a previous instrumentation run.
-        val defaultEvidenceRun = "probe-" + UUID.randomUUID()
-    }
-
     private val secret = "FOLLOW10_PRIVATE_VALUE_482719"
     private val alias = COSName.getPDFName("AlternatePayload")
 
@@ -68,24 +62,25 @@ class FormValueAliasSecurityTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         PDFBoxResourceLoader.init(context)
         val route = (if (search) "search" else "editor") + (if (privateName) "-field-name" else "")
-        val run = InstrumentationRegistry.getArguments().getString("follow10EvidenceRun") ?: defaultEvidenceRun
-        require(run.matches(Regex("[a-zA-Z0-9_-]+")))
-        val archive = File(context.getExternalFilesDir(null), "follow10/$run").apply { mkdirs() }
-        val inputFile = File(archive, "$route-input.pdf")
-        val outputFile = File(archive, "$route-output.pdf")
-        val receiptFile = File(archive, "$route-receipt.json")
-        check(!inputFile.exists() && !outputFile.exists() && !receiptFile.exists()) {
-            "Evidence already exists for $route in $run"
+        val archive = InstrumentationRegistry.getArguments().getString("follow10EvidenceRun")?.let { run ->
+            require(run.matches(Regex("[a-zA-Z0-9_-]+")))
+            val directory = File(context.getExternalFilesDir(null), "follow10/$run").apply { mkdirs() }
+            for (suffix in listOf("input.pdf", "output.pdf", "receipt.json")) {
+                check(!File(directory, "$route-$suffix").exists()) { "Evidence already exists for $route in $run" }
+            }
+            directory
         }
         val source = File.createTempFile("follow10_source_", ".pdf", context.cacheDir)
         val output = File.createTempFile("follow10_output_", ".pdf", context.cacheDir)
         val payloadKey = if (privateName) COSName.getPDFName("T") else COSName.V
         val input = fixture(privateName)
-        val evidence = JSONObject().put("route", route).put("payload_key", payloadKey.name)
-            .put("source_sha256", MessageDigest.getInstance("SHA-256").digest(input).joinToString("") { "%02x".format(it) })
+        val evidence = archive?.let {
+            JSONObject().put("route", route).put("payload_key", payloadKey.name)
+                .put("source_sha256", MessageDigest.getInstance("SHA-256").digest(input).joinToString("") { "%02x".format(it) })
+        }
         try {
             source.writeBytes(input)
-            source.copyTo(inputFile)
+            if (archive != null) source.copyTo(File(archive, "$route-input.pdf"))
             PDDocument.load(source).use { document ->
                 val catalog = document.documentCatalog
                 val field = catalog.getAcroForm(null)!!.fields.single()
@@ -110,24 +105,31 @@ class FormValueAliasSecurityTest {
                 val page = PageModification(0, redactions = listOf(RedactionBox(0, 0f, 0f, 1f, 1f, overlayLabel = "")))
                 assertTrue(PdfEditor.exportModifiedPdf(context, Uri.fromFile(source), Uri.fromFile(output), mapOf(0 to page)).getOrThrow())
             }
-            evidence.put("export_succeeded", true)
+            val rawMarker = output.readBytes().toString(Charsets.ISO_8859_1).contains(secret)
+            evidence?.put("export_succeeded", true)
             PDDocument.load(output).use { saved ->
-                evidence.put("acroform_present", saved.documentCatalog.cosObject.getDictionaryObject(COSName.ACRO_FORM) != null)
-                    .put("selected_text_present", PDFTextStripper().getText(saved).contains(secret))
-                    .put("payload_alias_present", saved.documentCatalog.cosObject.getDictionaryObject(alias) != null)
-                    .put("raw_marker_present", output.readBytes().toString(Charsets.ISO_8859_1).contains(secret))
-                assertNull("Export must detach AcroForm", saved.documentCatalog.cosObject.getDictionaryObject(COSName.ACRO_FORM))
-                assertFalse("Selected visible secret must be redacted", PDFTextStripper().getText(saved).contains(secret))
-                assertNull("FOLLOW-10: $route export retained the private form value through its catalog alias",
-                    saved.documentCatalog.cosObject.getDictionaryObject(alias))
+                val form = saved.documentCatalog.cosObject.getDictionaryObject(COSName.ACRO_FORM)
+                val selected = PDFTextStripper().getText(saved).contains(secret)
+                val payload = saved.documentCatalog.cosObject.getDictionaryObject(alias)
+                evidence?.put("acroform_present", form != null)
+                    ?.put("selected_text_present", selected)
+                    ?.put("payload_alias_present", payload != null)
+                    ?.put("raw_marker_present", rawMarker)
+                assertNull("Export must detach AcroForm", form)
+                assertFalse("Selected visible secret must be redacted", selected)
+                assertNull("FOLLOW-10: $route export retained the private form value through its catalog alias", payload)
             }
-            assertFalse("Private value must not remain in serialized $route output",
-                output.readBytes().toString(Charsets.ISO_8859_1).contains(secret))
+            assertFalse("Private value must not remain in serialized $route output", rawMarker)
         } finally {
-            if (output.length() > 0) output.copyTo(outputFile)
-            receiptFile.writeText(evidence.toString(2))
-            source.delete()
-            output.delete()
+            try {
+                if (archive != null) {
+                    if (output.length() > 0) output.copyTo(File(archive, "$route-output.pdf"))
+                    File(archive, "$route-receipt.json").writeText(requireNotNull(evidence).toString(2))
+                }
+            } finally {
+                source.delete()
+                output.delete()
+            }
         }
     }
 

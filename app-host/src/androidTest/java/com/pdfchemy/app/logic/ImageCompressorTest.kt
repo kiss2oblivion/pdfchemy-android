@@ -10,7 +10,9 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.*
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import java.io.File
 import java.io.FileOutputStream
@@ -19,20 +21,20 @@ import kotlinx.coroutines.runBlocking
 @RunWith(AndroidJUnit4::class)
 class ImageCompressorTest {
 
+    @get:Rule val files = TemporaryFolder(ApplicationProvider.getApplicationContext<Context>().cacheDir)
     private lateinit var context: Context
-    private lateinit var testJpegFile: File
-    private lateinit var testJpegUri: Uri
 
-    @Before
-    fun setUp() {
+    @Before fun setUp() {
         context = ApplicationProvider.getApplicationContext()
-        testJpegFile = createSampleBitmapFile("test_sample.jpg", 1600, 1600, 100)
-        testJpegUri = Uri.fromFile(testJpegFile)
+    }
+
+    private val testJpegUri by lazy {
+        Uri.fromFile(createSampleBitmapFile("test_sample.jpg", 1600, 1600, 100))
     }
 
     @Test
     fun testCompressJpegReducesFileSize() = runBlocking {
-        val destFile = File(context.cacheDir, "compressed_sample.jpg")
+        val destFile = File(files.root, "compressed_sample.jpg")
         val destUri = Uri.fromFile(destFile)
 
         val result = ImageCompressor.compressImage(
@@ -52,7 +54,7 @@ class ImageCompressorTest {
 
     @Test
     fun testCompressToTargetSize() = runBlocking {
-        val destFile = File(context.cacheDir, "target_size_sample.jpg")
+        val destFile = File(files.root, "target_size_sample.jpg")
         val destUri = Uri.fromFile(destFile)
         val targetLimit = 150_000L // 150 KB
 
@@ -71,6 +73,11 @@ class ImageCompressorTest {
 
     @Test
     fun testImageAnalysisAndEstimator() = runBlocking {
+        val bounds = ImageCompressor.decodeImageBounds(context, testJpegUri)
+        assertNotNull("Bounds should not be null", bounds)
+        assertEquals(1600, bounds!!.outWidth)
+        assertEquals(1600, bounds.outHeight)
+
         val analysis = ImageCompressor.analyzeImage(
             context = context,
             uri = testJpegUri,
@@ -90,9 +97,7 @@ class ImageCompressorTest {
 
     @Test
     fun testValidationGuardrailDeniesTinyFile() = runBlocking {
-        val tinyFile = File(context.cacheDir, "tiny.jpg")
-        createSampleBitmapFile("tiny.jpg", 50, 50, 80)
-        val tinyUri = Uri.fromFile(tinyFile)
+        val tinyUri = Uri.fromFile(createSampleBitmapFile("tiny.jpg", 50, 50, 80))
 
         val analysis = ImageCompressor.analyzeImage(
             context = context,
@@ -106,7 +111,7 @@ class ImageCompressorTest {
 
     @Test
     fun testResolutionDownscaling() = runBlocking {
-        val destFile = File(context.cacheDir, "scaled_sample.jpg")
+        val destFile = File(files.root, "scaled_sample.jpg")
         val destUri = Uri.fromFile(destFile)
 
         val result = ImageCompressor.compressImage(
@@ -131,28 +136,21 @@ class ImageCompressorTest {
         assertEquals(8, ImageCompressor.calculateInSampleSize(8000, 6000, 1920))
     }
 
-    @Test
-    fun testDecodeImageBounds() = runBlocking {
-        val bounds = ImageCompressor.decodeImageBounds(context, testJpegUri)
-        assertNotNull("Bounds should not be null", bounds)
-        assertEquals(1600, bounds!!.outWidth)
-        assertEquals(1600, bounds.outHeight)
-    }
-
     private fun createSampleBitmapFile(name: String, width: Int, height: Int, quality: Int): File {
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         val paint = Paint()
 
-        for (i in 0 until 10) {
-            paint.color = if (i % 2 == 0) Color.RED else Color.BLUE
-            canvas.drawRect(
-                (i * width / 10).toFloat(), 0f,
-                ((i + 1) * width / 10).toFloat(), height.toFloat(),
-                paint
-            )
-        }
-        if (width >= 1000) {
+        if (width < 1000) {
+            for (i in 0 until 10) {
+                paint.color = if (i % 2 == 0) Color.RED else Color.BLUE
+                canvas.drawRect(
+                    (i * width / 10).toFloat(), 0f,
+                    ((i + 1) * width / 10).toFloat(), height.toFloat(),
+                    paint
+                )
+            }
+        } else {
             val random = java.util.Random(0)
             for (y in 0 until height step 8) for (x in 0 until width step 8) {
                 paint.color = Color.rgb(random.nextInt(256), random.nextInt(256), random.nextInt(256))
@@ -160,10 +158,9 @@ class ImageCompressorTest {
             }
         }
 
-        val file = File(context.cacheDir, name)
+        val file = File(files.root, name)
         FileOutputStream(file).use { out ->
-            bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
-            out.flush()
+            check(bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out))
         }
         bitmap.recycle()
         return file

@@ -7,11 +7,13 @@ import androidx.test.core.app.ApplicationProvider
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
-import org.junit.After
+import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
@@ -19,114 +21,70 @@ import java.io.File
 @RunWith(AndroidJUnit4::class)
 class PdfManipulatorTest {
 
+    @get:Rule val files = TemporaryFolder(ApplicationProvider.getApplicationContext<Context>().cacheDir)
     private lateinit var context: Context
-    private lateinit var tempPdfFile: File
+    private lateinit var source: File
 
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
         PDFBoxResourceLoader.init(context)
+        source = fixture("source.pdf", 1..5)
+    }
 
-        // Create a dummy PDF with 5 pages
-        tempPdfFile = File(context.cacheDir, "test_document.pdf")
-        val document = PDDocument()
-        for (i in 0 until 5) {
-            document.addPage(PDPage())
+    // Distinct page widths make order and duplication observable without rendering bitmaps.
+    private fun fixture(name: String, pages: IntRange): File {
+        val file = File(files.root, name)
+        PDDocument().use { document ->
+            for (page in pages) document.addPage(PDPage(PDRectangle(300f + page, 500f)))
+            document.save(file)
         }
-        document.save(tempPdfFile)
-        document.close()
+        return file
     }
 
-    @After
-    fun tearDown() {
-        if (tempPdfFile.exists()) {
-            tempPdfFile.delete()
+    private fun assertPages(file: File, expected: List<Int>, rotated: Set<Int> = emptySet()) {
+        PDDocument.load(file).use { document ->
+            assertEquals(expected.size, document.numberOfPages)
+            expected.forEachIndexed { index, id ->
+                val page = document.getPage(index)
+                assertEquals("Page $index", 300f + id, page.mediaBox.width, 0.01f)
+                assertEquals(if (id in rotated) 90 else 0, page.rotation)
+            }
         }
     }
 
     @Test
-    fun deletePages_removesCorrectPages() = kotlinx.coroutines.test.runTest {
-        // Arrange
-        val sourceUri = Uri.fromFile(tempPdfFile)
-        val destFile = File(context.cacheDir, "output_document.pdf")
-        val destUri = Uri.fromFile(destFile)
-        val pageRange = "1, 3" // Should delete pages 1 and 3 (0-indexed 0 and 2)
-
-        // Act
-        PdfManipulator.deletePages(context, sourceUri, destUri, pageRange)
-
-        // Assert
-        val resultDoc = PDDocument.load(destFile)
-        assertEquals(3, resultDoc.numberOfPages) // 5 - 2 = 3 pages remaining
-        resultDoc.close()
-        destFile.delete()
+    fun deletePages_removesCorrectPages() = runTest {
+        val output = File(files.root, "deleted.pdf")
+        PdfManipulator.deletePages(context, Uri.fromFile(source), Uri.fromFile(output), "1, 3")
+        assertPages(output, listOf(2, 4, 5))
     }
 
     @Test
-    fun mergePdfs_combinesMultiplePdfs() = kotlinx.coroutines.test.runTest {
-        // Arrange
-        val secondPdf = File(context.cacheDir, "second.pdf")
-        val doc2 = PDDocument()
-        for (i in 0 until 3) doc2.addPage(PDPage())
-        doc2.save(secondPdf)
-        doc2.close()
-
-        val sourceUris = listOf(Uri.fromFile(tempPdfFile), Uri.fromFile(secondPdf))
-        val destFile = File(context.cacheDir, "merged.pdf")
-
-        // Act
-        PdfManipulator.mergePdfs(context, sourceUris, Uri.fromFile(destFile))
-
-        // Assert
-        val resultDoc = PDDocument.load(destFile)
-        assertEquals(8, resultDoc.numberOfPages) // 5 + 3 = 8
-        resultDoc.close()
-        
-        secondPdf.delete()
-        destFile.delete()
+    fun mergePdfs_combinesMultiplePdfs() = runTest {
+        val second = fixture("second.pdf", 6..8)
+        val output = File(files.root, "merged.pdf")
+        PdfManipulator.mergePdfs(context, listOf(Uri.fromFile(source), Uri.fromFile(second)), Uri.fromFile(output))
+        assertPages(output, (1..8).toList())
     }
 
     @Test
-    fun splitPdf_createsMultipleDocuments() = kotlinx.coroutines.test.runTest {
-        // Arrange
-        val outputDir = File(context.cacheDir, "split_output")
-        outputDir.mkdirs()
-        val documentFile = DocumentFile.fromFile(outputDir)
-        
-        // Act (split pages 1, 2, and 4)
-        PdfManipulator.splitPdf(context, Uri.fromFile(tempPdfFile), documentFile, "base", "1-2, 4")
-
-        // Assert
-        val files = outputDir.listFiles()
-        assertNotNull(files)
-        assertEquals(3, files!!.size)
-        
-        // Clean up
-        files.forEach { it.delete() }
-        outputDir.delete()
+    fun splitPdf_createsMultipleDocuments() = runTest {
+        val directory = files.newFolder("split")
+        val results = PdfManipulator.splitPdf(
+            context, Uri.fromFile(source), DocumentFile.fromFile(directory), "base", "1-2, 4"
+        )
+        assertEquals(3, results.size)
+        assertEquals(3, requireNotNull(directory.listFiles()).size)
+        for ((index, id) in listOf(1, 2, 4).withIndex()) {
+            assertPages(File(requireNotNull(results[index].path)), listOf(id))
+        }
     }
 
     @Test
-    fun rotatePdf_rotatesPagesCorrectly() = kotlinx.coroutines.test.runTest {
-        // Arrange
-        val sourceUri = Uri.fromFile(tempPdfFile)
-        val destFile = File(context.cacheDir, "rotated.pdf")
-        val destUri = Uri.fromFile(destFile)
-        val pageRange = "1, 3" // Rotate pages 1 and 3
-
-        // Act
-        PdfManipulator.rotatePdf(context, sourceUri, destUri, 90, pageRange)
-
-        // Assert
-        val resultDoc = PDDocument.load(destFile)
-        assertEquals(5, resultDoc.numberOfPages)
-        // Pages are 0-indexed, so page 0 is page 1, and page 2 is page 3
-        assertEquals(90, resultDoc.getPage(0).rotation)
-        assertEquals(0, resultDoc.getPage(1).rotation)
-        assertEquals(90, resultDoc.getPage(2).rotation)
-        assertEquals(0, resultDoc.getPage(3).rotation)
-        
-        resultDoc.close()
-        destFile.delete()
+    fun rotatePdf_rotatesPagesCorrectly() = runTest {
+        val output = File(files.root, "rotated.pdf")
+        PdfManipulator.rotatePdf(context, Uri.fromFile(source), Uri.fromFile(output), 90, "1, 3")
+        assertPages(output, (1..5).toList(), rotated = setOf(1, 3))
     }
 }

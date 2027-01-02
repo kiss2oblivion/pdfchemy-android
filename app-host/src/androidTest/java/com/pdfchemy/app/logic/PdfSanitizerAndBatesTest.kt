@@ -15,17 +15,19 @@ import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import com.tom_roush.pdfbox.pdmodel.interactive.action.PDActionURI
 import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotationLink
-import com.tom_roush.pdfbox.text.PDFTextStripper
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class PdfSanitizerAndBatesTest {
 
+    @get:Rule val files = TemporaryFolder(ApplicationProvider.getApplicationContext<Context>().cacheDir)
     private lateinit var context: Context
 
     @Before
@@ -36,8 +38,8 @@ class PdfSanitizerAndBatesTest {
 
     @Test
     fun testBatesStampingAndroid() = runBlocking {
-        val inFile = File(context.cacheDir, "bates_in.pdf")
-        val outFile = File(context.cacheDir, "bates_out.pdf")
+        val inFile = File(files.root, "bates_in.pdf")
+        val outFile = File(files.root, "bates_out.pdf")
 
         val doc = PDDocument()
         doc.addPage(PDPage(PDRectangle.A4))
@@ -67,8 +69,8 @@ class PdfSanitizerAndBatesTest {
 
     @Test
     fun testSanitizeDocumentAndroid() = runBlocking {
-        val inFile = File(context.cacheDir, "sanitize_in.pdf")
-        val outFile = File(context.cacheDir, "sanitize_out.pdf")
+        val inFile = File(files.root, "sanitize_in.pdf")
+        val outFile = File(files.root, "sanitize_out.pdf")
 
         val doc = PDDocument()
         val page = PDPage(PDRectangle.A4)
@@ -99,43 +101,11 @@ class PdfSanitizerAndBatesTest {
     }
 
     @Test
-    fun testConvertToPdfAAndroid() = runBlocking {
-        val inFile = File.createTempFile("pdfa_source_", ".pdf", context.cacheDir)
-        val existing = File.createTempFile("pdfa_existing_", ".pdf", context.cacheDir)
-        val absent = File(context.cacheDir, "pdfa_absent_${System.nanoTime()}.pdf")
-        try {
-            PDDocument().use { doc ->
-                doc.addPage(PDPage(PDRectangle.A4))
-                doc.save(inFile)
-            }
-            val sourceBytes = inFile.readBytes()
-            val targetBytes = "existing private destination".toByteArray()
-            existing.writeBytes(targetBytes)
-            assertFalse(absent.exists())
-            for (target in listOf(existing, absent)) {
-                val result = runCatching {
-                    PdfArchiveValidatorEngine.convertToPdfA(context, Uri.fromFile(inFile), Uri.fromFile(target))
-                }
-                assertTrue("Metadata tagging cannot constitute PDF/A conversion: $result",
-                    result.exceptionOrNull() is UnsupportedOperationException)
-                assertTrue(result.exceptionOrNull()!!.message.orEmpty().contains("not supported"))
-                assertArrayEquals("Original PDF changed after unsupported conversion", sourceBytes, inFile.readBytes())
-                assertArrayEquals("Existing destination changed", targetBytes, existing.readBytes())
-                assertFalse("Unsupported conversion created a misleading output", absent.exists())
-            }
-        } finally {
-            inFile.delete()
-            existing.delete()
-            absent.delete()
-        }
-    }
-
-    @Test
     fun testVanguardZeroTrustBlockOnExecutablePdf() = runBlocking {
         // 1. Construct synthetic test PDF with executable OpenAction and JavaScript triggers
-        val infectedFile = File(context.cacheDir, "vanguard_infected_test.pdf")
-        val cleanFile = File(context.cacheDir, "vanguard_clean_test.pdf")
-        val sanitizedFile = File(context.cacheDir, "vanguard_sanitized_test.pdf")
+        val infectedFile = File(files.root, "vanguard_infected_test.pdf")
+        val cleanFile = File(files.root, "vanguard_clean_test.pdf")
+        val sanitizedFile = File(files.root, "vanguard_sanitized_test.pdf")
 
         val docInfected = PDDocument()
         val page = PDPage(PDRectangle.A4)
@@ -175,7 +145,7 @@ class PdfSanitizerAndBatesTest {
 
     @Test
     fun testVanguardZeroTrustFailClosedOnEncryptedPdf() = runBlocking {
-        val encryptedFile = File(context.cacheDir, "vanguard_encrypted_test.pdf")
+        val encryptedFile = File(files.root, "vanguard_encrypted_test.pdf")
         val doc = PDDocument()
         doc.addPage(PDPage(PDRectangle.A4))
 
@@ -213,7 +183,7 @@ class PdfSanitizerAndBatesTest {
 
     @Test
     fun testVanguardCleanPdfWithMetadataPasses() = runBlocking {
-        val metaFile = File(context.cacheDir, "vanguard_metadata_test.pdf")
+        val metaFile = File(files.root, "vanguard_metadata_test.pdf")
         val doc = PDDocument()
         doc.addPage(PDPage(PDRectangle.A4))
         doc.documentInformation = com.tom_roush.pdfbox.pdmodel.PDDocumentInformation().apply {
@@ -236,7 +206,7 @@ class PdfSanitizerAndBatesTest {
 
     @Test
     fun testVanguardAllowsStandardWebHyperlinksAndDestinations() = runBlocking {
-        val linkFile = File(context.cacheDir, "vanguard_hyperlink_test.pdf")
+        val linkFile = File(files.root, "vanguard_hyperlink_test.pdf")
         val doc = PDDocument()
         val page = PDPage(PDRectangle.A4)
         doc.addPage(page)
@@ -275,9 +245,9 @@ class PdfSanitizerAndBatesTest {
 
     @Test
     fun testOfficeExportSanitizesInvalidXmlChars() = runBlocking {
-        val sourceFile = File(context.cacheDir, "office_ctrl_chars_source.pdf")
-        val destWordFile = File(context.cacheDir, "office_ctrl_chars_dest.docx")
-        val destExcelFile = File(context.cacheDir, "office_ctrl_chars_dest.xlsx")
+        val sourceFile = File(files.root, "office_ctrl_chars_source.pdf")
+        val destWordFile = File(files.root, "office_ctrl_chars_dest.docx")
+        val destExcelFile = File(files.root, "office_ctrl_chars_dest.xlsx")
 
         val doc = PDDocument()
         val page = PDPage(PDRectangle.A4)
@@ -309,7 +279,7 @@ class PdfSanitizerAndBatesTest {
 
     @Test
     fun testVanguardEmbeddedBenignFilePasses() = runBlocking {
-        val embedFile = File(context.cacheDir, "vanguard_embed_test.pdf")
+        val embedFile = File(files.root, "vanguard_embed_test.pdf")
         val doc = PDDocument()
         doc.addPage(PDPage(PDRectangle.A4))
         
@@ -343,7 +313,7 @@ class PdfSanitizerAndBatesTest {
 
     @Test
     fun testVanguardRealRegressionFixture() = runBlocking {
-        val regFile = File(context.cacheDir, "vanguard_regression_test.pdf")
+        val regFile = File(files.root, "vanguard_regression_test.pdf")
         val doc = PDDocument()
         val page = PDPage(PDRectangle.A4)
         doc.addPage(page)

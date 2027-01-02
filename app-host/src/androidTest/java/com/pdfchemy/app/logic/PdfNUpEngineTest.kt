@@ -8,83 +8,65 @@ import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
 import kotlinx.coroutines.runBlocking
+import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
+import com.tom_roush.pdfbox.text.PDFTextStripper
 import org.junit.Assert.*
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class PdfNUpEngineTest {
 
+    @get:Rule val files = TemporaryFolder(ApplicationProvider.getApplicationContext<Context>().cacheDir)
     private lateinit var context: Context
-    private lateinit var samplePdfFile: File
-    private lateinit var samplePdfUri: Uri
 
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
         PDFBoxResourceLoader.init(context)
+    }
 
-        samplePdfFile = File(context.cacheDir, "sample_slides.pdf")
-        val doc = PDDocument()
-        for (i in 0 until 8) {
-            doc.addPage(PDPage())
+    @Test
+    fun twoAndFourUpKeepEachPageOnTheExpectedSheet() = runBlocking<Unit> {
+        val source = File(files.root, "slides.pdf")
+        PDDocument().use { document ->
+            repeat(8) { index ->
+                val page = PDPage().also(document::addPage)
+                PDPageContentStream(document, page).use { stream ->
+                    stream.beginText()
+                    stream.setFont(PDType1Font.HELVETICA, 18f)
+                    stream.newLineAtOffset(70f, 600f)
+                    stream.showText("Slide$index")
+                    stream.endText()
+                }
+            }
+            document.save(source)
         }
-        doc.save(samplePdfFile)
-        doc.close()
-        samplePdfUri = Uri.fromFile(samplePdfFile)
-    }
 
-    @Test
-    fun testGenerateNUpPdf_4Up() = runBlocking {
-        val destFile = File(context.cacheDir, "nup_4up_out.pdf")
-        val destUri = Uri.fromFile(destFile)
-
-        val config = NUpConfig(
-            layout = NUpLayout.FOUR_UP,
-            order = NUpOrder.HORIZONTAL,
-            drawBorders = true
+        val cases = listOf(
+            NUpConfig(layout = NUpLayout.FOUR_UP, order = NUpOrder.HORIZONTAL, drawBorders = true) to 4,
+            NUpConfig(layout = NUpLayout.TWO_UP, order = NUpOrder.VERTICAL, drawBorders = false) to 2
         )
-
-        val result = PdfNUpEngine.generateNUpPdf(
-            context = context,
-            sourcePdfUri = samplePdfUri,
-            destPdfUri = destUri,
-            config = config
-        )
-
-        assertTrue(result.isSuccess)
-        assertTrue(destFile.exists() && destFile.length() > 0)
-
-        val doc = PDDocument.load(destFile)
-        // 8 pages with 4-up -> 2 sheets
-        assertEquals(2, doc.numberOfPages)
-        doc.close()
-    }
-
-    @Test
-    fun testGenerateNUpPdf_2Up() = runBlocking {
-        val destFile = File(context.cacheDir, "nup_2up_out.pdf")
-        val destUri = Uri.fromFile(destFile)
-
-        val config = NUpConfig(
-            layout = NUpLayout.TWO_UP,
-            order = NUpOrder.VERTICAL,
-            drawBorders = false
-        )
-
-        val result = PdfNUpEngine.generateNUpPdf(
-            context = context,
-            sourcePdfUri = samplePdfUri,
-            destPdfUri = destUri,
-            config = config
-        )
-
-        assertTrue(result.isSuccess)
-        val doc = PDDocument.load(destFile)
-        // 8 pages with 2-up -> 4 sheets
-        assertEquals(4, doc.numberOfPages)
-        doc.close()
+        for ((config, perSheet) in cases) {
+            val output = File(files.root, "slides_$perSheet.pdf")
+            assertTrue(PdfNUpEngine.generateNUpPdf(context, Uri.fromFile(source), Uri.fromFile(output), config).getOrThrow())
+            PDDocument.load(output).use { document ->
+                assertEquals(8 / perSheet, document.numberOfPages)
+                for (sheet in 0 until document.numberOfPages) {
+                    val text = PDFTextStripper().apply {
+                        startPage = sheet + 1
+                        endPage = sheet + 1
+                    }.getText(document)
+                    val slides = Regex("Slide([0-7])").findAll(text).map { it.groupValues[1].toInt() }.toList()
+                    val expected = List(perSheet) { sheet * perSheet + it }
+                    assertEquals("$perSheet-up sheet $sheet", expected, slides.sorted())
+                }
+            }
+        }
     }
 }

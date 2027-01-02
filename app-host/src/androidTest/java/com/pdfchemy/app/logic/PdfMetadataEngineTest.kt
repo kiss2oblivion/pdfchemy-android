@@ -11,13 +11,16 @@ import com.tom_roush.pdfbox.pdmodel.PDPage
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class PdfMetadataEngineTest {
 
+    @get:Rule val files = TemporaryFolder(ApplicationProvider.getApplicationContext<Context>().cacheDir)
     private lateinit var context: Context
     private lateinit var testPdfFile: File
     private lateinit var testPdfUri: Uri
@@ -27,7 +30,7 @@ class PdfMetadataEngineTest {
         context = ApplicationProvider.getApplicationContext()
         PDFBoxResourceLoader.init(context)
 
-        testPdfFile = File(context.cacheDir, "sample_metadata_test.pdf")
+        testPdfFile = File(files.root, "sample_metadata_test.pdf")
         val doc = PDDocument()
         val page = PDPage()
         doc.addPage(page)
@@ -48,21 +51,18 @@ class PdfMetadataEngineTest {
     }
 
     @Test
-    fun testReadMetadata() = runBlocking {
-        val result = PdfMetadataEngine.readMetadata(context, testPdfUri)
-        assertTrue(result.isSuccess)
-        val meta = result.getOrThrow()
+    fun testSanitizeMetadata_wipesAllProperties() = runBlocking {
+        val original = PdfMetadataEngine.readMetadata(context, testPdfUri)
+        assertTrue(original.isSuccess)
+        val meta = original.getOrThrow()
 
         assertEquals("Annual Financial Report", meta.title)
         assertEquals("John Doe", meta.author)
         assertEquals("Q4 Financials", meta.subject)
         assertEquals("Finance, Report, 2026", meta.keywords)
         assertEquals(1, meta.pageCount)
-    }
 
-    @Test
-    fun testSanitizeMetadata_wipesAllProperties() = runBlocking {
-        val destFile = File(context.cacheDir, "sanitized_metadata.pdf")
+        val destFile = File(files.root, "sanitized_metadata.pdf")
         val destUri = Uri.fromFile(destFile)
 
         val result = PdfMetadataEngine.writeOrSanitizeMetadata(
@@ -91,7 +91,7 @@ class PdfMetadataEngineTest {
 
     @Test
     fun testUpdateMetadata_updatesSpecificFields() = runBlocking {
-        val destFile = File(context.cacheDir, "updated_metadata.pdf")
+        val destFile = File(files.root, "updated_metadata.pdf")
         val destUri = Uri.fromFile(destFile)
 
         val updatedInfo = DocumentMetadataInfo(

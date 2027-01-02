@@ -68,10 +68,11 @@ class CrossUidAdmissionSecurityTest {
         DocumentStager.releaseAll()
         val token = UUID.randomUUID().toString().replace("-", "")
         val bytes = fixture()
-        val run = InstrumentationRegistry.getArguments().getString("crossUidEvidenceRun", "probe")!!
-        require(run.matches(Regex("[a-zA-Z0-9_-]+")))
-        val archive = File(context.getExternalFilesDir(null), "cross-uid/$run/$kind-${action.substringAfterLast('.')}-$token").apply { mkdirs() }
-        File(archive, "source.pdf").writeBytes(bytes)
+        val archive = InstrumentationRegistry.getArguments().getString("crossUidEvidenceRun")?.let { run ->
+            require(run.matches(Regex("[a-zA-Z0-9_-]+")))
+            File(context.getExternalFilesDir(null), "cross-uid/$run/$kind-${action.substringAfterLast('.')}-$token").apply { mkdirs() }
+        }
+        if (archive != null) File(archive, "source.pdf").writeBytes(bytes)
         var ownFile: File? = null
         var observer: Job? = null
         var prepared = false
@@ -167,7 +168,7 @@ class CrossUidAdmissionSecurityTest {
                         if (snapshot == null) SystemClock.sleep(50)
                     } while (snapshot == null && SystemClock.uptimeMillis() < deadline)
                     evidence.put("automatic_staging_observed", snapshot != null)
-                    snapshot?.copyTo(File(archive, "automatically-staged.pdf"))
+                    if (archive != null) snapshot?.copyTo(File(archive, "automatically-staged.pdf"))
                     if (kind == "ownInternal") assertNotNull("Internal Open must stage the exact private document", snapshot)
                 }
                 assertEquals("Foreign intent admission must respect private capability boundaries", expectedAdmission, accepted.get())
@@ -192,10 +193,13 @@ class CrossUidAdmissionSecurityTest {
             }
         } finally {
             observer?.cancel()
-            File(archive, "receipt.json").writeText(evidence.toString(2))
-            if (prepared) context.contentResolver.call(receiptUri, "clear", token, null)
-            ownFile?.delete()
-            DocumentStager.releaseAll()
+            try {
+                if (archive != null) File(archive, "receipt.json").writeText(evidence.toString(2))
+            } finally {
+                if (prepared) context.contentResolver.call(receiptUri, "clear", token, null)
+                ownFile?.delete()
+                DocumentStager.releaseAll()
+            }
         }
     }
 

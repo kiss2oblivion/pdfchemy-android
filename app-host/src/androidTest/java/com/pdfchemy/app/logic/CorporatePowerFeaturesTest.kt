@@ -1,7 +1,6 @@
 package com.pdfchemy.app.logic
 
 import android.content.Context
-import android.graphics.RectF
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -19,13 +18,16 @@ import com.tom_roush.pdfbox.pdmodel.interactive.form.PDTextField
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class CorporatePowerFeaturesTest {
 
+    @get:Rule val files = TemporaryFolder(ApplicationProvider.getApplicationContext<Context>().cacheDir)
     private lateinit var context: Context
 
     @Before
@@ -35,51 +37,8 @@ class CorporatePowerFeaturesTest {
     }
 
     @Test
-    fun testPermanentRedactionSanitizesDocument() = runBlocking {
-        val testPdf = File(context.cacheDir, "confidential.pdf")
-        val outputPdf = File(context.cacheDir, "redacted_output.pdf")
-
-        // 1. Create a document with secret text
-        val doc = PDDocument()
-        val page = PDPage(PDRectangle.LETTER)
-        doc.addPage(page)
-        val cs = PDPageContentStream(doc, page)
-        cs.beginText()
-        cs.setFont(PDType1Font.HELVETICA_BOLD, 16f)
-        cs.newLineAtOffset(100f, 700f)
-        cs.showText("Top Secret Classified Information")
-        cs.endText()
-        cs.close()
-        doc.save(testPdf)
-        doc.close()
-
-        // 2. Apply permanent visual redaction
-        val redaction = RedactionBox(
-            pageIndex = 0,
-            normalizedRect = RectF(0.1f, 0.1f, 0.5f, 0.3f), // Covers secret region
-            overlayLabel = "CONFIDENTIAL"
-        )
-
-        val success = PdfRedactionEngine.applyRedactions(
-            context = context,
-            sourceUri = Uri.fromFile(testPdf),
-            destUri = Uri.fromFile(outputPdf),
-            redactions = listOf(redaction)
-        ).isSuccess
-
-        assertTrue(success)
-        assertTrue(outputPdf.exists())
-        assertTrue(outputPdf.length() > 0)
-
-        // 3. Verify output document opens and contains 1 page
-        val loadedDoc = PDDocument.load(outputPdf)
-        assertEquals(1, loadedDoc.numberOfPages)
-        loadedDoc.close()
-    }
-
-    @Test
     fun testOutlineAndReflowExtraction() = runBlocking {
-        val testPdf = File(context.cacheDir, "book_with_outline.pdf")
+        val testPdf = File(files.root, "book_with_outline.pdf")
 
         // 1. Create PDF with outline (bookmarks) and text paragraphs
         val doc = PDDocument()
@@ -142,8 +101,8 @@ class CorporatePowerFeaturesTest {
 
     @Test
     fun testAcroFormModelsAndExtraction() = runBlocking {
-        val testPdf = File(context.cacheDir, "sample_form.pdf")
-        val outputPdf = File(context.cacheDir, "filled_form.pdf")
+        val testPdf = File(files.root, "sample_form.pdf")
+        val outputPdf = File(files.root, "filled_form.pdf")
 
         // 1. Create a PDF with AcroForm text fields
         val doc = PDDocument()
@@ -189,4 +148,3 @@ class CorporatePowerFeaturesTest {
         assertTrue(outputPdf.length() > 0)
     }
 }
-

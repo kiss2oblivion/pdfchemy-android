@@ -17,7 +17,9 @@ import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import org.junit.Assert.*
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -26,6 +28,7 @@ import java.io.FileOutputStream
 @RunWith(AndroidJUnit4::class)
 class UltimateSuiteFeaturesTest {
 
+    @get:Rule val files = TemporaryFolder(ApplicationProvider.getApplicationContext<Context>().cacheDir)
     private lateinit var context: Context
 
     @Before
@@ -73,8 +76,8 @@ class UltimateSuiteFeaturesTest {
         assertTrue("Should load saved signature", sigList.any { it.first == "test_sig" })
 
         // 3. Apply signature to PDF
-        val srcFile = File(context.cacheDir, "test_sig_src.pdf")
-        val dstFile = File(context.cacheDir, "test_sig_dst.pdf")
+        val srcFile = File(files.root, "test_sig_src.pdf")
+        val dstFile = File(files.root, "test_sig_dst.pdf")
         val srcUri = createSamplePdf(srcFile, 2, "Contract Agreement")
         val dstUri = Uri.fromFile(dstFile)
 
@@ -101,41 +104,10 @@ class UltimateSuiteFeaturesTest {
     }
 
     @Test
-    fun testPdfPageOrganizer_ReorderRotateDuplicateBlank() {
-        val srcFile = File(context.cacheDir, "test_org_src.pdf")
-        val dstFile = File(context.cacheDir, "test_org_dst.pdf")
-        val srcUri = createSamplePdf(srcFile, 3, "Page")
-        val dstUri = Uri.fromFile(dstFile)
-
-        // Actions:
-        // 1. Page 2 (original index 1)
-        // 2. Blank page
-        // 3. Page 1 rotated 90 deg (original index 0)
-        // 4. Duplicate Page 1 (original index 0)
-        val actions = listOf(
-            PageAction(originalPageIndex = 1, rotationDegrees = 0),
-            PageAction(isBlank = true),
-            PageAction(originalPageIndex = 0, rotationDegrees = 90),
-            PageAction(originalPageIndex = 0, rotationDegrees = 0)
-        )
-
-        val ok = kotlinx.coroutines.runBlocking {
-            PdfPageOrganizer.reorganizePages(context, srcUri, dstUri, actions)
-        }
-        assertTrue("Reorganizing pages should succeed", ok)
-
-        // Verify output doc
-        val outDoc = PDDocument.load(dstFile)
-        assertEquals("Output document should have 4 pages", 4, outDoc.numberOfPages)
-        assertEquals("Page 3 should have 90 degree rotation", 90, outDoc.getPage(2).rotation)
-        outDoc.close()
-    }
-
-    @Test
     fun testPdfStampAndNumberEngine_WatermarkAndPageNumbers() {
-        val srcFile = File(context.cacheDir, "test_stamp_src.pdf")
-        val wmFile = File(context.cacheDir, "test_stamp_wm.pdf")
-        val numFile = File(context.cacheDir, "test_stamp_num.pdf")
+        val srcFile = File(files.root, "test_stamp_src.pdf")
+        val wmFile = File(files.root, "test_stamp_wm.pdf")
+        val numFile = File(files.root, "test_stamp_num.pdf")
         val srcUri = createSamplePdf(srcFile, 3, "Report")
 
         // 1. Watermark
@@ -174,28 +146,9 @@ class UltimateSuiteFeaturesTest {
     }
 
     @Test
-    fun testPdfLayoutEngine_ResizeAndNUp() {
-        val srcFile = File(context.cacheDir, "test_layout_src.pdf")
-        val resizeFile = File(context.cacheDir, "test_layout_resize.pdf")
-        val srcUri = createSamplePdf(srcFile, 2, "Invoice")
-
-        // Test Resize to A4
-        val resizeOk = kotlinx.coroutines.runBlocking {
-            PdfLayoutEngine.resizePages(context, srcUri, Uri.fromFile(resizeFile), TargetPaperSize.A4)
-        }
-        assertTrue("Resize to A4 should succeed", resizeOk)
-
-        val resizedDoc = PDDocument.load(resizeFile)
-        val box = resizedDoc.getPage(0).mediaBox
-        assertEquals(TargetPaperSize.A4.widthPts, box.width, 0.5f)
-        assertEquals(TargetPaperSize.A4.heightPts, box.height, 0.5f)
-        resizedDoc.close()
-    }
-
-    @Test
     fun testPdfDiffEngine_CompareDocuments() {
-        val file1 = File(context.cacheDir, "test_diff_doc1.pdf")
-        val file2 = File(context.cacheDir, "test_diff_doc2.pdf")
+        val file1 = File(files.root, "test_diff_doc1.pdf")
+        val file2 = File(files.root, "test_diff_doc2.pdf")
 
         val uri1 = createSamplePdf(file1, 2, "Version Alpha")
         val uri2 = createSamplePdf(file2, 2, "Version Beta")

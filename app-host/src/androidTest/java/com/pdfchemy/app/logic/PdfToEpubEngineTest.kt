@@ -3,7 +3,6 @@ package com.pdfchemy.app.logic
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
-import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
@@ -23,11 +22,12 @@ import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOut
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
@@ -36,82 +36,49 @@ import java.util.zip.ZipOutputStream
 @RunWith(AndroidJUnit4::class)
 class PdfToEpubEngineTest {
 
+    @get:Rule val files = TemporaryFolder(ApplicationProvider.getApplicationContext<Context>().cacheDir)
     private lateinit var context: Context
-    private lateinit var samplePdfFile: File
-    private lateinit var samplePdfUri: Uri
 
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
         PDFBoxResourceLoader.init(context)
-
-        samplePdfFile = File(context.cacheDir, "sample_for_epub.pdf")
-        val doc = PDDocument()
-        val page1 = PDPage()
-        val page2 = PDPage()
-        doc.addPage(page1)
-        doc.addPage(page2)
-
-        PDPageContentStream(doc, page1).use { cs ->
-            cs.beginText()
-            cs.setFont(PDType1Font.HELVETICA, 12f)
-            cs.newLineAtOffset(50f, 700f)
-            cs.showText("Chapter 1: The Beginning of Digital Publishing.")
-            cs.endText()
-        }
-
-        PDPageContentStream(doc, page2).use { cs ->
-            cs.beginText()
-            cs.setFont(PDType1Font.HELVETICA, 12f)
-            cs.newLineAtOffset(50f, 700f)
-            cs.showText("Chapter 2: The Future of E-Books and Reflow.")
-            cs.endText()
-        }
-
-        val outline = PDDocumentOutline()
-        outline.addLast(PDOutlineItem().apply { title = "Opening"; destination = PDPageFitDestination().apply { page = page1 } })
-        outline.addLast(PDOutlineItem().apply { title = "Future"; destination = PDPageFitDestination().apply { page = page2 } })
-        doc.documentCatalog.documentOutline = outline
-
-        doc.save(samplePdfFile)
-        doc.close()
-        samplePdfUri = Uri.fromFile(samplePdfFile)
-    }
-
-    @Test
-    fun testPdfToEpub_createsCompliantEpubPackage() = runBlocking {
-        val destEpubFile = File(context.cacheDir, "output_book.epub")
-        val destEpubUri = Uri.fromFile(destEpubFile)
-
-        val result = PdfToEpubEngine.pdfToEpub(
-            context = context,
-            inputStream = FileInputStream(samplePdfFile),
-            outputStream = FileOutputStream(destEpubFile),
-            bookTitle = "Sample E-Book",
-            authorName = "Author Name"
-        )
-
-        assertTrue(result.exceptionOrNull()?.stackTraceToString(), result.isSuccess)
-        assertTrue(destEpubFile.exists() && destEpubFile.length() > 0)
-
-        // Verify valid EPUB / ZIP container structure
-        val zip = ZipFile(destEpubFile)
-        assertNotNull("Must contain mimetype", zip.getEntry("mimetype"))
-        assertNotNull("Must contain META-INF/container.xml", zip.getEntry("META-INF/container.xml"))
-        assertNotNull("Must contain OEBPS/content.opf", zip.getEntry("OEBPS/content.opf"))
-        assertNotNull("Must contain OEBPS/nav.xhtml", zip.getEntry("OEBPS/nav.xhtml"))
-        assertNotNull("Must contain chapter 1", zip.getEntry("OEBPS/chapter_1.xhtml"))
-        assertNotNull("Must contain chapter 2", zip.getEntry("OEBPS/chapter_2.xhtml"))
-        zip.close()
     }
 
     @Test
     fun pdfEpubPdfRoundTripCompletesBothOutputPipes() = runBlocking {
-        val epub = java.io.ByteArrayOutputStream()
-        FileInputStream(samplePdfFile).use { input ->
-            val result = PdfToEpubEngine.pdfToEpub(context, input, epub, "Round trip", "Fixture")
-            assertTrue(result.exceptionOrNull()?.stackTraceToString(), result.isSuccess)
+        val source = ByteArrayOutputStream()
+        PDDocument().use { doc ->
+            val page1 = PDPage()
+            val page2 = PDPage()
+            doc.addPage(page1)
+            doc.addPage(page2)
+
+            PDPageContentStream(doc, page1).use { cs ->
+                cs.beginText()
+                cs.setFont(PDType1Font.HELVETICA, 12f)
+                cs.newLineAtOffset(50f, 700f)
+                cs.showText("Chapter 1: The Beginning of Digital Publishing.")
+                cs.endText()
+            }
+
+            PDPageContentStream(doc, page2).use { cs ->
+                cs.beginText()
+                cs.setFont(PDType1Font.HELVETICA, 12f)
+                cs.newLineAtOffset(50f, 700f)
+                cs.showText("Chapter 2: The Future of E-Books and Reflow.")
+                cs.endText()
+            }
+
+            val outline = PDDocumentOutline()
+            outline.addLast(PDOutlineItem().apply { title = "Opening"; destination = PDPageFitDestination().apply { page = page1 } })
+            outline.addLast(PDOutlineItem().apply { title = "Future"; destination = PDPageFitDestination().apply { page = page2 } })
+            doc.documentCatalog.documentOutline = outline
+
+            doc.save(source)
         }
+        val epub = ByteArrayOutputStream()
+        PdfToEpubEngine.pdfToEpub(context, source.toByteArray().inputStream(), epub, "Round trip", "Fixture").getOrThrow()
         val pdf = java.io.ByteArrayOutputStream()
         val result = PdfToEpubEngine.epubToPdf(context, java.io.ByteArrayInputStream(epub.toByteArray()), pdf)
         assertTrue(result.exceptionOrNull()?.stackTraceToString(), result.isSuccess)
@@ -218,7 +185,7 @@ class PdfToEpubEngineTest {
 
     @Test
     fun pdfToEpubPreservesRichContentAndGroupsByOutline() = runBlocking {
-        val source = File(context.cacheDir, "rich_epub_source.pdf")
+        val source = File(files.root, "rich_epub_source.pdf")
         PDDocument().use { document ->
             val first = PDPage()
             val second = PDPage()
@@ -264,10 +231,19 @@ class PdfToEpubEngineTest {
             FileOutputStream(source).use(document::save)
         }
 
-        val output = File(context.cacheDir, "rich_output.epub")
-        val result = PdfToEpubEngine.pdfToEpub(context, FileInputStream(source), FileOutputStream(output), "Rich", "Fixture")
-        assertTrue(result.exceptionOrNull()?.stackTraceToString(), result.isSuccess)
+        val output = File(files.root, "rich_output.epub")
+        source.inputStream().use { input ->
+            output.outputStream().use { destination ->
+                PdfToEpubEngine.pdfToEpub(context, input, destination, "Rich", "Fixture").getOrThrow()
+            }
+        }
         ZipFile(output).use { zip ->
+            assertNotNull("Must contain mimetype", zip.getEntry("mimetype"))
+            assertNotNull("Must contain META-INF/container.xml", zip.getEntry("META-INF/container.xml"))
+            assertNotNull("Must contain OEBPS/content.opf", zip.getEntry("OEBPS/content.opf"))
+            assertNotNull("Must contain OEBPS/nav.xhtml", zip.getEntry("OEBPS/nav.xhtml"))
+            assertNotNull("Must contain chapter 1", zip.getEntry("OEBPS/chapter_1.xhtml"))
+            assertNotNull("Must contain chapter 2", zip.getEntry("OEBPS/chapter_2.xhtml"))
             val first = zip.readText("OEBPS/chapter_1.xhtml")
             val second = zip.readText("OEBPS/chapter_2.xhtml")
             assertTrue(first.contains("Română și русский текст."))
@@ -284,10 +260,9 @@ class PdfToEpubEngineTest {
 
     @Test
     fun epubToPdfPreservesUnicodeImagesTablesAndLinks() = runBlocking {
-        val epub = File(context.cacheDir, "third_party_unicode.epub")
-        writeThirdPartyEpub(epub, "Русский текст", "Română: ș și ț")
+        val epub = thirdPartyEpub("Русский текст", "Română: ș și ț")
         val output = ByteArrayOutputStream()
-        val result = PdfToEpubEngine.epubToPdf(context, FileInputStream(epub), output)
+        val result = PdfToEpubEngine.epubToPdf(context, epub.inputStream(), output)
         assertTrue(result.exceptionOrNull()?.stackTraceToString(), result.isSuccess)
         PDDocument.load(output.toByteArray()).use { document ->
             val text = com.tom_roush.pdfbox.text.PDFTextStripper().getText(document)
@@ -308,32 +283,30 @@ class PdfToEpubEngineTest {
 
     @Test
     fun epubToPdfFailsInsteadOfDroppingUnsupportedGlyphs() = runBlocking {
-        val epub = File(context.cacheDir, "unsupported_glyph.epub")
-        writeThirdPartyEpub(epub, "中文", "Unsupported glyph fixture")
-        val result = PdfToEpubEngine.epubToPdf(context, FileInputStream(epub), ByteArrayOutputStream())
+        val epub = thirdPartyEpub("中文", "Unsupported glyph fixture")
+        val result = PdfToEpubEngine.epubToPdf(context, epub.inputStream(), ByteArrayOutputStream())
         assertTrue("Unsupported glyphs must be reported, not silently discarded", result.isFailure)
     }
 
     @Test
     fun epubToPdfRejectsResourcesEscapingArchiveRoot() = runBlocking {
-        val epub = File(context.cacheDir, "traversal.epub")
-        writeThirdPartyEpub(epub, "Text", "Heading", chapterHref = "../../outside.xhtml")
-        val result = PdfToEpubEngine.epubToPdf(context, FileInputStream(epub), ByteArrayOutputStream())
+        val epub = thirdPartyEpub("Text", "Heading", chapterHref = "../../outside.xhtml")
+        val result = PdfToEpubEngine.epubToPdf(context, epub.inputStream(), ByteArrayOutputStream())
         assertTrue(result.isFailure)
     }
 
-    private fun writeThirdPartyEpub(
-        file: File,
+    private fun thirdPartyEpub(
         bodyText: String,
         heading: String,
         chapterHref: String = "text/chapter.xhtml"
-    ) {
+    ): ByteArray {
+        val bytes = ByteArrayOutputStream()
         val png = ByteArrayOutputStream()
         val bitmap = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
         bitmap.eraseColor(Color.MAGENTA)
         bitmap.compress(Bitmap.CompressFormat.PNG, 100, png)
         bitmap.recycle()
-        ZipOutputStream(FileOutputStream(file)).use { zip ->
+        ZipOutputStream(bytes).use { zip ->
             fun entry(name: String, text: String) {
                 zip.putNextEntry(ZipEntry(name))
                 zip.write(text.toByteArray(Charsets.UTF_8))
@@ -348,6 +321,7 @@ class PdfToEpubEngineTest {
             zip.write(png.toByteArray())
             zip.closeEntry()
         }
+        return bytes.toByteArray()
     }
 
     private fun ZipFile.readText(name: String): String {

@@ -13,7 +13,9 @@ import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import java.io.File
 import java.io.FileInputStream
@@ -22,6 +24,7 @@ import java.io.FileOutputStream
 @RunWith(AndroidJUnit4::class)
 class AcroFormAndRedactionAuditTest {
 
+    @get:Rule val files = TemporaryFolder(ApplicationProvider.getApplicationContext<Context>().cacheDir)
     private lateinit var context: Context
 
     @Before
@@ -32,7 +35,7 @@ class AcroFormAndRedactionAuditTest {
 
     @Test
     fun testCreateAcroFormSetsNeedAppearancesAndHandlesRotation() = runBlocking {
-        val srcFile = File(context.cacheDir, "sample_acro_source.pdf")
+        val srcFile = File(files.root, "sample_acro_source.pdf")
         val doc = PDDocument()
         val page1 = PDPage(PDRectangle.A4) // 0 rotation
         doc.addPage(page1)
@@ -44,7 +47,7 @@ class AcroFormAndRedactionAuditTest {
         FileOutputStream(srcFile).use { doc.save(it) }
         doc.close()
 
-        val destFile = File(context.cacheDir, "sample_acro_output.pdf")
+        val destFile = File(files.root, "sample_acro_output.pdf")
         val fields = listOf(
             InteractiveFieldSpec(
                 pageIndex = 0,
@@ -110,7 +113,7 @@ class AcroFormAndRedactionAuditTest {
 
     @Test
     fun radioGroupsPersistSelectionAppearancesAndRotatedCropGeometry() = runBlocking {
-        val source = File(context.cacheDir, "radio_group_source.pdf")
+        val source = File(files.root, "radio_group_source.pdf")
         PDDocument().use { document ->
             val first = PDPage(PDRectangle.A4)
             first.cropBox = PDRectangle(20f, 30f, 500f, 600f)
@@ -125,7 +128,7 @@ class AcroFormAndRedactionAuditTest {
             InteractiveFieldSpec(0, "delivery", FormFieldType.RADIO, 0.10f, 0.30f, 0.06f, 0.04f, "", listOf("sms")),
             InteractiveFieldSpec(1, "delivery", FormFieldType.RADIO, 0.20f, 0.20f, 0.06f, 0.04f, "", listOf("post"))
         )
-        val output = File(context.cacheDir, "radio_group_output.pdf")
+        val output = File(files.root, "radio_group_output.pdf")
         assertTrue(AcroFormEngine.createAcroFormWithFields(context, Uri.fromFile(source), Uri.fromFile(output), fields))
         FileInputStream(output).use { input ->
             PDDocument.load(input).use { document ->
@@ -158,7 +161,7 @@ class AcroFormAndRedactionAuditTest {
         assertEquals(0.10f, extracted.single().xRatio, 0.001f)
         assertEquals(0.20f, extracted.single().yRatio, 0.001f)
 
-        val selected = File(context.cacheDir, "radio_group_selected.pdf")
+        val selected = File(files.root, "radio_group_selected.pdf")
         assertTrue(AcroFormEngine.fillAndSaveForm(context, Uri.fromFile(output), Uri.fromFile(selected), mapOf("delivery" to "sms")))
         FileInputStream(selected).use { input ->
             PDDocument.load(input).use { document ->
@@ -170,21 +173,21 @@ class AcroFormAndRedactionAuditTest {
 
     @Test
     fun invalidDuplicateNonRadioNamesFailClosed() = runBlocking {
-        val source = File(context.cacheDir, "invalid_duplicate_source.pdf")
+        val source = File(files.root, "invalid_duplicate_source.pdf")
         PDDocument().use { document ->
             document.addPage(PDPage())
             FileOutputStream(source).use { document.save(it) }
         }
         val duplicate = InteractiveFieldSpec(0, "duplicate", FormFieldType.TEXT)
         assertFalse(AcroFormEngine.createAcroFormWithFields(
-            context, Uri.fromFile(source), Uri.fromFile(File(context.cacheDir, "invalid_duplicate_output.pdf")),
+            context, Uri.fromFile(source), Uri.fromFile(File(files.root, "invalid_duplicate_output.pdf")),
             listOf(duplicate, duplicate)
         ))
     }
 
     @Test
     fun testSearchRedactionTargetsRetainsInterWordSpaces() = runBlocking {
-        val srcFile = File(context.cacheDir, "sample_redact_spaced.pdf")
+        val srcFile = File(files.root, "sample_redact_spaced.pdf")
         val doc = PDDocument()
         val page = PDPage(PDRectangle.A4)
         doc.addPage(page)
@@ -241,7 +244,7 @@ class AcroFormAndRedactionAuditTest {
 
     @Test
     fun testSearchRedactionOnRotatedAndCroppedDocuments() = runBlocking {
-        val srcFile = File(context.cacheDir, "sample_redact_rotated_cropped.pdf")
+        val srcFile = File(files.root, "sample_redact_rotated_cropped.pdf")
         val doc = PDDocument()
 
         val page1 = PDPage(PDRectangle.A4) // 0 rotation
@@ -316,7 +319,7 @@ class AcroFormAndRedactionAuditTest {
 
     @Test
     fun testSearchRedactionMultilineTargets() = runBlocking {
-        val srcFile = File(context.cacheDir, "sample_redact_multiline.pdf")
+        val srcFile = File(files.root, "sample_redact_multiline.pdf")
         val doc = PDDocument()
         val page = PDPage(PDRectangle.A4)
         doc.addPage(page)

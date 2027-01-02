@@ -13,13 +13,16 @@ import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class PdfSecurityAndImageExportTest {
 
+    @get:Rule val files = TemporaryFolder(ApplicationProvider.getApplicationContext<Context>().cacheDir)
     private lateinit var context: Context
 
     @Before
@@ -46,10 +49,10 @@ class PdfSecurityAndImageExportTest {
     }
 
     @Test
-    fun testProtectPdfAndUnlockPdf() = runBlocking {
-        val srcFile = File(context.cacheDir, "unprotected.pdf")
-        val protectedFile = File(context.cacheDir, "protected.pdf")
-        val unlockedFile = File(context.cacheDir, "unlocked.pdf")
+    fun defaultProtectionRejectsWrongPasswordAndUnlocksWithCorrectPassword() = runBlocking<Unit> {
+        val srcFile = File(files.root, "unprotected.pdf")
+        val protectedFile = File(files.root, "protected.pdf")
+        val unlockedFile = File(files.root, "unlocked.pdf")
         
         createSamplePdf(srcFile, pageCount = 2)
 
@@ -70,20 +73,25 @@ class PdfSecurityAndImageExportTest {
         val isProtectedAfter = PdfManipulator.isPdfPasswordProtected(context, Uri.fromFile(protectedFile))
         assertTrue("Protected file should be detected as encrypted", isProtectedAfter)
 
-        // Opening without password must fail
-        var threwInvalidPassword = false
         try {
-            val doc = PDDocument.load(protectedFile, "")
-            if (doc.isEncrypted) {
-                threwInvalidPassword = true
-            }
-            doc.close()
-        } catch (e: InvalidPasswordException) {
-            threwInvalidPassword = true
-        } catch (e: Exception) {
-            threwInvalidPassword = true
+            PDDocument.load(protectedFile, "").use { fail("Protected PDF opened without a password") }
+        } catch (_: InvalidPasswordException) {
+            // Expected for a protected PDF. Other read errors must fail this test.
         }
-        assertTrue("Opening protected PDF without password must throw/indicate encryption", threwInvalidPassword)
+        PDDocument.load(protectedFile, password).use { encrypted ->
+            assertEquals(256, requireNotNull(encrypted.encryption).length)
+        }
+
+        val rejected = runCatching {
+                PdfManipulator.unlockPdf(
+                    context = context,
+                    sourceUri = Uri.fromFile(protectedFile),
+                    destUri = Uri.fromFile(unlockedFile),
+                    password = "WrongPassword789"
+                )
+        }
+        assertTrue("Wrong password must fail", rejected.isFailure)
+        assertFalse("Failed unlock published a file", unlockedFile.exists())
 
         // 3. Unlock with correct password
         PdfManipulator.unlockPdf(
@@ -98,72 +106,9 @@ class PdfSecurityAndImageExportTest {
         assertFalse("Unlocked PDF should no longer be encrypted", isProtectedFinal)
 
         // Document should open cleanly without password
-        val finalDoc = PDDocument.load(unlockedFile)
-        assertFalse("Document should not be encrypted", finalDoc.isEncrypted)
-        assertEquals(2, finalDoc.numberOfPages)
-        finalDoc.close()
-    }
-
-    @Test
-    fun testUnlockWithWrongPasswordFails() = runBlocking {
-        val srcFile = File(context.cacheDir, "wrong_pass_src.pdf")
-        val protectedFile = File(context.cacheDir, "wrong_pass_protected.pdf")
-        val unlockedFile = File(context.cacheDir, "wrong_pass_unlocked.pdf")
-        
-        createSamplePdf(srcFile, pageCount = 1)
-
-        val correctPass = "CorrectPassword456"
-        PdfManipulator.protectPdf(
-            context = context,
-            sourceUri = Uri.fromFile(srcFile),
-            destUri = Uri.fromFile(protectedFile),
-            userPassword = correctPass
-        )
-
-        var failed = false
-        try {
-            PdfManipulator.unlockPdf(
-                context = context,
-                sourceUri = Uri.fromFile(protectedFile),
-                destUri = Uri.fromFile(unlockedFile),
-                password = "WrongPassword789"
-            )
-        } catch (e: Exception) {
-            failed = true
+        PDDocument.load(unlockedFile).use { document ->
+            assertFalse("Document should not be encrypted", document.isEncrypted)
+            assertEquals(2, document.numberOfPages)
         }
-        assertTrue("Unlocking with wrong password must throw an exception", failed)
-    }
-
-    @Test
-    fun testProtectPdf256BitEncryption() = runBlocking {
-        val srcFile = File(context.cacheDir, "src_256.pdf")
-        val destFile = File(context.cacheDir, "dest_256.pdf")
-        val unlockedFile = File(context.cacheDir, "unlocked_256.pdf")
-
-        createSamplePdf(srcFile, pageCount = 2)
-
-        val pass = "Enterprise256Pass!"
-        PdfManipulator.protectPdf(
-            context = context,
-            sourceUri = Uri.fromFile(srcFile),
-            destUri = Uri.fromFile(destFile),
-            userPassword = pass,
-            keyLength = 256
-        )
-
-        assertTrue(destFile.exists())
-        assertTrue(PdfManipulator.isPdfPasswordProtected(context, Uri.fromFile(destFile)))
-
-        PdfManipulator.unlockPdf(
-            context = context,
-            sourceUri = Uri.fromFile(destFile),
-            destUri = Uri.fromFile(unlockedFile),
-            password = pass
-        )
-
-        val doc = PDDocument.load(unlockedFile)
-        assertFalse(doc.isEncrypted)
-        assertEquals(2, doc.numberOfPages)
-        doc.close()
     }
 }

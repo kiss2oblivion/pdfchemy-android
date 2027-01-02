@@ -1,7 +1,6 @@
 package com.pdfchemy.app.logic
 
 import android.content.Context
-import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
@@ -16,13 +15,16 @@ import com.tom_roush.pdfbox.text.PDFTextStripper
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class PdfEditorTest {
 
+    @get:Rule val files = TemporaryFolder(ApplicationProvider.getApplicationContext<Context>().cacheDir)
     private lateinit var context: Context
 
     @Before
@@ -97,8 +99,8 @@ class PdfEditorTest {
 
     @Test
     fun testExportPdfWithAnnotations() = runBlocking {
-        val srcFile = File(context.cacheDir, "test_annotations_src.pdf")
-        val dstFile = File(context.cacheDir, "test_annotations_dst.pdf")
+        val srcFile = File(files.root, "test_annotations_src.pdf")
+        val dstFile = File(files.root, "test_annotations_dst.pdf")
         createSamplePdf(srcFile, pageCount = 2)
 
         val mod = PageModification(
@@ -144,8 +146,8 @@ class PdfEditorTest {
 
     @Test
     fun testExportPdfPageRotationAndDeletion() = runBlocking {
-        val srcFile = File(context.cacheDir, "test_rot_del_src.pdf")
-        val dstFile = File(context.cacheDir, "test_rot_del_dst.pdf")
+        val srcFile = File(files.root, "test_rot_del_src.pdf")
+        val dstFile = File(files.root, "test_rot_del_dst.pdf")
         createSamplePdf(srcFile, pageCount = 3)
 
         val mods = mapOf(
@@ -182,8 +184,8 @@ class PdfEditorTest {
 
     @Test
     fun testExportPdfTrueRedactionDestroysSensitiveTextOnDevice() = runBlocking {
-        val srcFile = File(context.cacheDir, "test_true_redaction_src.pdf")
-        val dstFile = File(context.cacheDir, "test_true_redaction_dst.pdf")
+        val srcFile = File(files.root, "test_true_redaction_src.pdf")
+        val dstFile = File(files.root, "test_true_redaction_dst.pdf")
 
         // 1. Create source PDF with sensitive text on page 0 and normal text on page 1
         val doc = PDDocument()

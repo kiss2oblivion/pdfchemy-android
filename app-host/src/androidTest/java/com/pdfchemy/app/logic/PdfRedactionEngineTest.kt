@@ -12,15 +12,16 @@ import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import java.io.File
-import java.io.FileInputStream
-import java.io.FileOutputStream
 
 @RunWith(AndroidJUnit4::class)
 class PdfRedactionEngineTest {
 
+    @get:Rule val files = TemporaryFolder(ApplicationProvider.getApplicationContext<Context>().cacheDir)
     private lateinit var context: Context
     private lateinit var samplePdfFile: File
     private lateinit var samplePdfUri: Uri
@@ -30,7 +31,7 @@ class PdfRedactionEngineTest {
         context = ApplicationProvider.getApplicationContext()
         PDFBoxResourceLoader.init(context)
 
-        samplePdfFile = File(context.cacheDir, "sample_redact.pdf")
+        samplePdfFile = File(files.root, "sample_redact.pdf")
         val doc = PDDocument()
         val page = PDPage()
         doc.addPage(page)
@@ -49,7 +50,7 @@ class PdfRedactionEngineTest {
     }
 
     @Test
-    fun testSearchRedactionTargets() = runBlocking {
+    fun testApplyRedactions_createsSanitizedFile() = runBlocking {
         val searchResult = PdfRedactionEngine.searchRedactionTargets(
             context = context,
             pdfUri = samplePdfUri,
@@ -59,14 +60,11 @@ class PdfRedactionEngineTest {
         val targets = searchResult.getOrThrow()
         assertTrue("Must find occurrence of keyword", targets.isNotEmpty())
         assertEquals(0, targets[0].pageIndex)
-    }
 
-    @Test
-    fun testApplyRedactions_createsSanitizedFile() = runBlocking {
-        val destFile = File(context.cacheDir, "redacted_out.pdf")
+        val destFile = File(files.root, "redacted_out.pdf")
         val destUri = Uri.fromFile(destFile)
 
-        val manualBox = RedactionBox(pageIndex = 0, normalizedRect = android.graphics.RectF(0.1f, 0.1f, 0.5f, 0.2f), overlayLabel = "Account Number")
+        val manualBox = RedactionBox(pageIndex = 0, normalizedRect = android.graphics.RectF(0.06f, 0.08f, 0.65f, 0.16f), overlayLabel = "Account Number")
         val config = RedactionConfig(isBlackout = true, defaultOverlayText = "REDACTED")
 
         val result = PdfRedactionEngine.applyRedactions(
@@ -80,5 +78,9 @@ class PdfRedactionEngineTest {
         assertTrue(result.isSuccess)
         assertEquals(1, result.getOrThrow())
         assertTrue(destFile.exists() && destFile.length() > 0)
+        PDDocument.load(destFile).use { output ->
+            assertEquals(1, output.numberOfPages)
+            assertFalse(com.tom_roush.pdfbox.text.PDFTextStripper().getText(output).contains("4532-8890-1123-9988"))
+        }
     }
 }

@@ -51,17 +51,20 @@ class RedactionCountSecurityTest {
     private fun verify(kind: String, boxes: List<RedactionBox>, expectedCount: Int?) = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         PDFBoxResourceLoader.init(context)
-        val phase = InstrumentationRegistry.getArguments().getString("redactionCountEvidenceRun", "probe")!!
-        require(phase.matches(Regex("[a-zA-Z0-9_-]+")))
-        val archive = File(context.getExternalFilesDir(null), "redaction-count/$phase/$kind-${UUID.randomUUID()}").apply { mkdirs() }
+        val archive = InstrumentationRegistry.getArguments().getString("redactionCountEvidenceRun")?.let { phase ->
+            require(phase.matches(Regex("[a-zA-Z0-9_-]+")))
+            File(context.getExternalFilesDir(null), "redaction-count/$phase/$kind-${UUID.randomUUID()}").apply { mkdirs() }
+        }
         val source = File.createTempFile("redaction_count_source_", ".pdf", context.cacheDir)
         val destination = File.createTempFile("redaction_count_output_", ".pdf", context.cacheDir)
         val input = fixture()
-        val receipt = JSONObject().put("kind", kind).put("requested_boxes", boxes.size)
-            .put("source_sha256", MessageDigest.getInstance("SHA-256").digest(input).joinToString("") { "%02x".format(it) })
+        val receipt = archive?.let {
+            JSONObject().put("kind", kind).put("requested_boxes", boxes.size)
+                .put("source_sha256", MessageDigest.getInstance("SHA-256").digest(input).joinToString("") { "%02x".format(it) })
+        }
         try {
             source.writeBytes(input)
-            File(archive, "input.pdf").writeBytes(input)
+            if (archive != null) File(archive, "input.pdf").writeBytes(input)
             destination.writeBytes(sentinel)
             PDDocument.load(source).use {
                 assertEquals(1, it.numberOfPages)
@@ -70,14 +73,16 @@ class RedactionCountSecurityTest {
             }
             val result = PdfRedactionEngine.applyRedactions(context, Uri.fromFile(source), Uri.fromFile(destination), boxes,
                 RedactionConfig(isBlackout = true, defaultOverlayText = "", forensicSanitize = true))
-            receipt.put("success", result.isSuccess).put("returned_count", result.getOrNull() ?: JSONObject.NULL)
-                .put("error_class", result.exceptionOrNull()?.javaClass?.simpleName ?: JSONObject.NULL)
-                .put("destination_unchanged", destination.readBytes().contentEquals(sentinel))
-            destination.copyTo(File(archive, "destination.bin"))
+            if (archive != null) {
+                requireNotNull(receipt).put("success", result.isSuccess).put("returned_count", result.getOrNull() ?: JSONObject.NULL)
+                    .put("error_class", result.exceptionOrNull()?.javaClass?.simpleName ?: JSONObject.NULL)
+                    .put("destination_unchanged", destination.readBytes().contentEquals(sentinel))
+                destination.copyTo(File(archive, "destination.bin"))
+            }
             if (result.isSuccess) PDDocument.load(destination).use {
                 assertEquals(1, it.numberOfPages)
                 val text = PDFTextStripper().getText(it)
-                receipt.put("saved_text_contains_left", text.contains(left)).put("saved_text_contains_right", text.contains(right))
+                receipt?.put("saved_text_contains_left", text.contains(left))?.put("saved_text_contains_right", text.contains(right))
                 if (boxes.isEmpty()) assertTrue("No selected box must preserve the source text", text.contains(left) && text.contains(right))
                 else assertFalse("Selected private text must be removed from saved output", text.contains(left) || text.contains(right))
             }
@@ -89,9 +94,12 @@ class RedactionCountSecurityTest {
                 assertEquals("Host must report the actual worker count, including zero", expectedCount, result.getOrThrow())
             }
         } finally {
-            File(archive, "receipt.json").writeText(receipt.toString(2))
-            source.delete()
-            destination.delete()
+            try {
+                if (archive != null) File(archive, "receipt.json").writeText(requireNotNull(receipt).toString(2))
+            } finally {
+                source.delete()
+                destination.delete()
+            }
         }
     }
 

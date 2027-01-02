@@ -35,11 +35,6 @@ class PdfLinearizeEngineTest {
         assertEquals("NOT_VERIFIED", report.verificationStatus)
         assertEquals("NO_HEADER", report.headerStatus)
     }
-    @Test fun testOptimizeFastWebViewFailsExplicitlyWhenLinearizationUnsupported() = runBlocking {
-        val result = PdfLinearizeEngine.optimizeFastWebView(context, Uri.fromFile(input), Uri.fromFile(output))
-        assertTrue(result.exceptionOrNull() is UnsupportedOperationException)
-        assertFalse("Unsupported generation must not create a misleading file", output.exists())
-    }
     @Test fun metadataMarkerDoesNotReportFastWebViewEnabled() = runBlocking {
         PDDocument.load(input).use { doc ->
             doc.documentInformation.subject = "Unrelated /Linearized marker"
@@ -58,8 +53,12 @@ class PdfLinearizeEngineTest {
         PDDocument().use { it.save(input) }
         assertTrue(PdfLinearizeEngine.checkLinearized(context, Uri.fromFile(input)).isFailure)
     }
-    @Test fun unsupportedGenerationPreservesExistingTargetAndSource() = runBlocking {
+    @Test fun unsupportedGenerationPreservesSourceAndDestinations() = runBlocking<Unit> {
         val original = input.readBytes()
+        val result = PdfLinearizeEngine.optimizeFastWebView(context, Uri.fromFile(input), Uri.fromFile(output))
+        assertTrue(result.exceptionOrNull() is UnsupportedOperationException)
+        assertFalse("Unsupported generation must not create a misleading file", output.exists())
+        assertArrayEquals(original, input.readBytes())
         val existing = "private existing destination".toByteArray()
         output.writeBytes(existing)
         assertTrue(PdfLinearizeEngine.optimizeFastWebView(context, Uri.fromFile(input), Uri.fromFile(output)).exceptionOrNull() is UnsupportedOperationException)

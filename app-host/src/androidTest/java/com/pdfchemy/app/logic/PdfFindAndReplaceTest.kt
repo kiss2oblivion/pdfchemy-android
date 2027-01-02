@@ -13,49 +13,47 @@ import com.tom_roush.pdfbox.text.PDFTextStripper
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import java.io.File
-import java.io.FileInputStream
-import java.io.FileOutputStream
-
 @RunWith(AndroidJUnit4::class)
 class PdfFindAndReplaceTest {
 
+    @get:Rule val files = TemporaryFolder(ApplicationProvider.getApplicationContext<Context>().cacheDir)
     private lateinit var context: Context
-    private lateinit var testPdfFile: File
-    private lateinit var testPdfUri: Uri
 
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
         PDFBoxResourceLoader.init(context)
+    }
 
-        testPdfFile = File(context.cacheDir, "sample_find_replace.pdf")
-        val doc = PDDocument()
-        val page = PDPage()
-        doc.addPage(page)
+    private fun contract(): File {
+        val source = File(files.root, "contract.pdf")
+        PDDocument().use { doc ->
+            val page = PDPage()
+            doc.addPage(page)
 
-        PDPageContentStream(doc, page).use { cs ->
-            cs.beginText()
-            cs.setFont(PDType1Font.HELVETICA_BOLD, 14f)
-            cs.newLineAtOffset(50f, 750f)
-            cs.showText("Contract Agreement for Client ACME_CORP.")
-            cs.newLineAtOffset(0f, -30f)
-            cs.showText("ACME_CORP agrees to all terms and conditions.")
-            cs.endText()
+            PDPageContentStream(doc, page).use { cs ->
+                cs.beginText()
+                cs.setFont(PDType1Font.HELVETICA_BOLD, 14f)
+                cs.newLineAtOffset(50f, 750f)
+                cs.showText("Contract Agreement for Client ACME_CORP.")
+                cs.newLineAtOffset(0f, -30f)
+                cs.showText("ACME_CORP agrees to all terms and conditions.")
+                cs.endText()
+            }
+            doc.save(source)
         }
-
-        FileOutputStream(testPdfFile).use { out ->
-            doc.save(out)
-        }
-        doc.close()
-
-        testPdfUri = Uri.fromFile(testPdfFile)
+        return source
     }
 
     @Test
-    fun testFindOccurrences_locatesMatchesAccurately() = runBlocking {
+    fun replaceBothMatchesAndPreserveSource() = runBlocking<Unit> {
+        val source = contract()
+        val testPdfUri = Uri.fromFile(source)
         val summary = PdfFindAndReplaceEngine.findOccurrences(
             context = context,
             pdfUri = testPdfUri,
@@ -67,49 +65,27 @@ class PdfFindAndReplaceTest {
         assertEquals(1, summary.pagesAffected)
         assertEquals("ACME_CORP", summary.occurrences[0].matchedText)
         assertEquals("ACME_CORP", summary.occurrences[1].matchedText)
+
+        val original = source.readBytes()
+        verifyReplacement(testPdfUri, "GLOBAL_ENTERPRISE")
+        assertArrayEquals(original, source.readBytes())
     }
 
     @Test
-    fun testReplaceAllRemovesOriginalTextOnDevice() = runBlocking {
-        val destFile = File(context.cacheDir, "output_replaced_text.pdf")
-        val destUri = Uri.fromFile(destFile)
-
-        val result = PdfFindAndReplaceEngine.replaceAll(
-            context = context,
-            sourcePdfUri = testPdfUri,
-            destPdfUri = destUri,
-            findText = "ACME_CORP",
-            replaceText = "GLOBAL_ENTERPRISE",
-            matchCase = true
-        )
-
-        assertTrue(result.exceptionOrNull()?.toString(), result.isSuccess)
-        PDDocument.load(destFile).use { document ->
-            val text = PDFTextStripper().getText(document)
-            assertFalse("Original text must be destroyed", text.contains("ACME_CORP"))
-            assertTrue("Replacement text must remain searchable", text.contains("GLOBAL_ENTERPRISE"))
-        }
+    fun testReplaceAllWithUnicodeRemovesOriginalTextOnDevice() = runBlocking<Unit> {
+        verifyReplacement(Uri.fromFile(contract()), "GLOBAL_ENTERPRISE_ROMÂNĂ_ȚȘ")
     }
 
-    @Test
-    fun testReplaceAllWithUnicodeRemovesOriginalTextOnDevice() = runBlocking {
-        val destFile = File(context.cacheDir, "output_replaced_unicode.pdf")
-        val destUri = Uri.fromFile(destFile)
-
-        val result = PdfFindAndReplaceEngine.replaceAll(
-            context = context,
-            sourcePdfUri = testPdfUri,
-            destPdfUri = destUri,
-            findText = "ACME_CORP",
-            replaceText = "GLOBAL_ENTERPRISE_ROMÂNĂ_ȚȘ",
-            matchCase = true
-        )
-
-        assertTrue(result.exceptionOrNull()?.toString(), result.isSuccess)
-        PDDocument.load(destFile).use { document ->
+    private suspend fun verifyReplacement(source: Uri, replacement: String) {
+        val output = File(files.root, "replaced.pdf")
+        val count = PdfFindAndReplaceEngine.replaceAll(
+            context, source, Uri.fromFile(output), "ACME_CORP", replacement, matchCase = true
+        ).getOrThrow()
+        assertEquals(2, count)
+        PDDocument.load(output).use { document ->
             val text = PDFTextStripper().getText(document)
-            assertFalse("Original text must be destroyed", text.contains("ACME_CORP"))
-            assertTrue("Replacement must remain searchable", text.contains("GLOBAL_ENTERPRISE"))
+            assertFalse("Original text must be removed", text.contains("ACME_CORP"))
+            assertEquals(2, Regex.fromLiteral(replacement).findAll(text).count())
         }
     }
 }

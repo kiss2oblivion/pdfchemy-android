@@ -17,8 +17,11 @@ import com.tom_roush.pdfbox.pdmodel.*
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import kotlinx.coroutines.*
 import org.json.JSONObject
+import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import org.junit.Assert.*
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.w3c.dom.Element
 import java.io.File
@@ -28,6 +31,7 @@ import javax.xml.parsers.DocumentBuilderFactory
 
 @RunWith(AndroidJUnit4::class)
 class PowerPointIntegrityTest {
+    @get:Rule val files = TemporaryFolder(ApplicationProvider.getApplicationContext<Context>().cacheDir)
     private val context: Context get() = ApplicationProvider.getApplicationContext()
     private val drawing = "http://schemas.openxmlformats.org/drawingml/2006/main"
     private val presentation = "http://schemas.openxmlformats.org/presentationml/2006/main"
@@ -53,10 +57,13 @@ class PowerPointIntegrityTest {
     }
     @Test fun mixedPageAspectRatiosCropAndRotationRemainVisible() = runBlocking {
         PDFBoxResourceLoader.init(context)
-        val phase = InstrumentationRegistry.getArguments().getString("follow10EvidenceRun", "ci")
-        require(phase.matches(Regex("[a-z0-9-]+")))
-        val source = File(context.cacheDir, "closure28_office_$phase.pdf")
-        val output = File(context.cacheDir, "closure28_office_$phase.pptx")
+        val phase = InstrumentationRegistry.getArguments().getString("follow10EvidenceRun")
+        val (source, output) = if (phase == null) {
+            File(files.root, "mixed.pdf") to File(files.root, "mixed.pptx")
+        } else {
+            require(phase.matches(Regex("[a-z0-9-]+")))
+            File(context.cacheDir, "closure28_office_$phase.pdf") to File(context.cacheDir, "closure28_office_$phase.pptx")
+        }
         val colors = listOf(Color.RED, Color.BLUE, Color.GREEN, Color.YELLOW)
         val aspects = listOf(1.5, 2.0 / 3, 2.0 / 3, 2.0)
         PDDocument().use { doc ->
@@ -69,6 +76,15 @@ class PowerPointIntegrityTest {
                     val color = colors[index]
                     stream.setNonStrokingColor(Color.red(color) / 255f, Color.green(color) / 255f, Color.blue(color) / 255f)
                     stream.addRect(0f, 0f, page.mediaBox.width, page.mediaBox.height); stream.fill()
+                    if (index == 0) {
+                        // Default export must rasterize text-bearing pages too.
+                        stream.setNonStrokingColor(0f, 0f, 0f)
+                        stream.beginText()
+                        stream.setFont(PDType1Font.HELVETICA, 10f)
+                        stream.newLineAtOffset(12f, 170f)
+                        stream.showText("Quarterly report")
+                        stream.endText()
+                    }
                 }
             }
             doc.save(source)
@@ -76,10 +92,11 @@ class PowerPointIntegrityTest {
         val original = source.readBytes()
         val result = OfficeExportEngine.exportToPowerPoint(context, Uri.fromFile(source), Uri.fromFile(output))
         assertTrue(result.exceptionOrNull()?.toString(), result.isSuccess)
+        assertEquals(OfficeFormat.POWERPOINT, result.getOrThrow().format)
         assertEquals(4, result.getOrThrow().pageCount)
         assertArrayEquals(original, source.readBytes())
-        // Keep these named, bounded fixture artifacts for independent desktop parsing.
         ZipFile(output).use { zip ->
+            assertNotNull(zip.getEntry("[Content_Types].xml"))
             val main = xml(zip, "ppt/presentation.xml")
             assertEquals(4, main.getElementsByTagNameNS(presentation, "sldId").length)
             val size = main.getElementsByTagNameNS(presentation, "sldSz").item(0) as Element
@@ -88,6 +105,7 @@ class PowerPointIntegrityTest {
                 val slide = xml(zip, "ppt/slides/slide${index + 1}.xml")
                 val pictures = slide.getElementsByTagNameNS(presentation, "pic")
                 assertEquals("Page ${index + 1} has no visible page picture", 1, pictures.length)
+                assertEquals(1, slide.getElementsByTagNameNS(drawing, "blip").length)
                 val picture = pictures.item(0) as Element
                 val blip = picture.getElementsByTagNameNS(drawing, "blip").item(0) as Element
                 val id = blip.getAttributeNS(relationships, "embed")

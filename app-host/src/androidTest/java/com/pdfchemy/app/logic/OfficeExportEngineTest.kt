@@ -17,30 +17,27 @@ import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import java.io.File
-import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.util.zip.ZipFile
-import java.util.zip.ZipInputStream
 
 @RunWith(AndroidJUnit4::class)
 class OfficeExportEngineTest {
 
+    @get:Rule val files = TemporaryFolder(ApplicationProvider.getApplicationContext<Context>().cacheDir)
     private lateinit var context: Context
-    private lateinit var samplePdfFile: File
-    private lateinit var samplePdfUri: Uri
 
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
         PDFBoxResourceLoader.init(context)
+    }
 
-        // Create a real multi-page PDF document
-        samplePdfFile = File(context.cacheDir, "sample_report.pdf")
-        val doc = PDDocument()
-
+    private fun addReportPages(doc: PDDocument) {
         // Page 1
         val page1 = PDPage()
         doc.addPage(page1)
@@ -76,41 +73,6 @@ class OfficeExportEngineTest {
             cs.showText("All targets were achieved successfully.")
             cs.endText()
         }
-
-        FileOutputStream(samplePdfFile).use { out ->
-            doc.save(out)
-        }
-        doc.close()
-
-        samplePdfUri = Uri.fromFile(samplePdfFile)
-    }
-
-    @Test
-    fun testExportToWordDocx_generatesValidOpenXmlZip() = runBlocking {
-        val destDocx = File(context.cacheDir, "output.docx")
-        val destUri = Uri.fromFile(destDocx)
-
-        val result = OfficeExportEngine.exportToWord(context, samplePdfUri, destUri)
-        assertTrue("Export to Word should succeed", result.isSuccess)
-
-        val report = result.getOrThrow()
-        assertEquals(OfficeFormat.WORD, report.format)
-        assertEquals(2, report.pageCount)
-        assertTrue("Output docx should have size > 0", destDocx.length() > 0)
-
-        // Verify ZIP archive entries
-        val entries = mutableListOf<String>()
-        ZipInputStream(FileInputStream(destDocx)).use { zip ->
-            var entry = zip.nextEntry
-            while (entry != null) {
-                entries.add(entry.name)
-                entry = zip.nextEntry
-            }
-        }
-
-        assertTrue("Must contain [Content_Types].xml", entries.contains("[Content_Types].xml"))
-        assertTrue("Must contain word/document.xml", entries.contains("word/document.xml"))
-        assertTrue("Must contain word/styles.xml", entries.contains("word/styles.xml"))
     }
 
     @Test
@@ -173,34 +135,6 @@ class OfficeExportEngineTest {
             source.delete()
             output.delete()
         }
-    }
-
-    @Test
-    fun testExportToExcelXlsx_generatesValidSpreadsheetZip() = runBlocking {
-        val destXlsx = File(context.cacheDir, "output.xlsx")
-        val destUri = Uri.fromFile(destXlsx)
-
-        val result = OfficeExportEngine.exportToExcel(context, samplePdfUri, destUri)
-        assertTrue("Export to Excel should succeed", result.isSuccess)
-
-        val report = result.getOrThrow()
-        assertEquals(OfficeFormat.EXCEL, report.format)
-        assertEquals(2, report.pageCount)
-        assertTrue("Output xlsx should have size > 0", destXlsx.length() > 0)
-
-        // Verify ZIP archive entries
-        val entries = mutableListOf<String>()
-        ZipInputStream(FileInputStream(destXlsx)).use { zip ->
-            var entry = zip.nextEntry
-            while (entry != null) {
-                entries.add(entry.name)
-                entry = zip.nextEntry
-            }
-        }
-
-        assertTrue("Must contain [Content_Types].xml", entries.contains("[Content_Types].xml"))
-        assertTrue("Must contain xl/workbook.xml", entries.contains("xl/workbook.xml"))
-        assertTrue("Must contain xl/worksheets/sheet1.xml", entries.contains("xl/worksheets/sheet1.xml"))
     }
 
     @Test
@@ -337,7 +271,8 @@ class OfficeExportEngineTest {
         val source = File.createTempFile("editable_presentation_", ".pdf", context.cacheDir)
         val output = File.createTempFile("editable_presentation_", ".pptx", context.cacheDir)
         try {
-            PDDocument.load(samplePdfFile).use { document ->
+            PDDocument().use { document ->
+                addReportPages(document)
                 document.addPage(PDPage())
                 val graphicsPage = PDPage().also(document::addPage)
                 PDPageContentStream(document, graphicsPage).use { stream ->
@@ -388,47 +323,8 @@ class OfficeExportEngineTest {
     }
 
     @Test
-    fun testExportToPowerPointPptx_generatesValidPresentationZip() = runBlocking {
-        val destPptx = File(context.cacheDir, "output.pptx")
-        val destUri = Uri.fromFile(destPptx)
-
-        val result = OfficeExportEngine.exportToPowerPoint(context, samplePdfUri, destUri)
-        assertTrue("Export to PowerPoint should succeed", result.isSuccess)
-
-        val report = result.getOrThrow()
-        assertEquals(OfficeFormat.POWERPOINT, report.format)
-        assertEquals(2, report.pageCount)
-        assertTrue("Output pptx should have size > 0", destPptx.length() > 0)
-
-        // Verify ZIP archive entries
-        val entries = mutableListOf<String>()
-        ZipInputStream(FileInputStream(destPptx)).use { zip ->
-            var entry = zip.nextEntry
-            while (entry != null) {
-                entries.add(entry.name)
-                entry = zip.nextEntry
-            }
-        }
-
-        assertTrue("Must contain [Content_Types].xml", entries.contains("[Content_Types].xml"))
-        assertTrue("Must contain ppt/presentation.xml", entries.contains("ppt/presentation.xml"))
-        assertTrue("Must contain ppt/slides/slide1.xml", entries.contains("ppt/slides/slide1.xml"))
-        assertTrue("Must contain ppt/slides/slide2.xml", entries.contains("ppt/slides/slide2.xml"))
-        java.util.zip.ZipFile(destPptx).use { zip ->
-            for (page in 1..2) {
-                val xml = zip.getInputStream(zip.getEntry("ppt/slides/slide$page.xml")).use { it.readBytes() }
-                val document = javax.xml.parsers.DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
-                    .newDocumentBuilder().parse(xml.inputStream())
-                assertEquals("Each page must be visible as a picture, not just stored in the ZIP", 1,
-                    document.getElementsByTagNameNS("http://schemas.openxmlformats.org/presentationml/2006/main", "pic").length)
-                assertEquals(1, document.getElementsByTagNameNS("http://schemas.openxmlformats.org/drawingml/2006/main", "blip").length)
-            }
-        }
-    }
-
-    @Test
     fun wordExportPreservesMixedGeometryHeadingsUnicodeAndImages() = runBlocking {
-        val source = File(context.cacheDir, "mixed_layout.docx.source.pdf")
+        val source = File(files.root, "mixed_layout.docx.source.pdf")
         PDDocument().use { document ->
             val first = PDPage(PDRectangle(400f, 600f))
             val second = PDPage(PDRectangle(700f, 400f))
@@ -465,10 +361,13 @@ class OfficeExportEngineTest {
             }
             FileOutputStream(source).use { document.save(it) }
         }
-        val output = File(context.cacheDir, "mixed_layout.docx")
-        val result = OfficeExportEngine.exportToWord(context, Uri.fromFile(source), Uri.fromFile(output))
-        assertTrue(result.exceptionOrNull()?.stackTraceToString(), result.isSuccess)
+        val output = File(files.root, "mixed_layout.docx")
+        val report = OfficeExportEngine.exportToWord(context, Uri.fromFile(source), Uri.fromFile(output)).getOrThrow()
+        assertEquals(OfficeFormat.WORD, report.format)
+        assertEquals(2, report.pageCount)
         ZipFile(output).use { zip ->
+            assertNotNull(zip.getEntry("[Content_Types].xml"))
+            assertNotNull(zip.getEntry("word/styles.xml"))
             val wordNamespace = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
             val document = readOpenXml(zip, "word/document.xml")
             val sizes = document.getElementsByTagNameNS(wordNamespace, "pgSz")
@@ -499,7 +398,7 @@ class OfficeExportEngineTest {
 
     @Test
     fun excelExportUsesSpatialColumnsSeparateSheetsAndSafeCells() = runBlocking {
-        val source = File(context.cacheDir, "spatial_table.pdf")
+        val source = File(files.root, "spatial_table.pdf")
         PDDocument().use { document ->
             val first = PDPage()
             val second = PDPage()
@@ -533,10 +432,12 @@ class OfficeExportEngineTest {
             }
             FileOutputStream(source).use { document.save(it) }
         }
-        val output = File(context.cacheDir, "spatial_table.xlsx")
-        val result = OfficeExportEngine.exportToExcel(context, Uri.fromFile(source), Uri.fromFile(output))
-        assertTrue(result.exceptionOrNull()?.stackTraceToString(), result.isSuccess)
+        val output = File(files.root, "spatial_table.xlsx")
+        val report = OfficeExportEngine.exportToExcel(context, Uri.fromFile(source), Uri.fromFile(output)).getOrThrow()
+        assertEquals(OfficeFormat.EXCEL, report.format)
+        assertEquals(2, report.pageCount)
         ZipFile(output).use { zip ->
+            assertNotNull(zip.getEntry("[Content_Types].xml"))
             assertNotNull(zip.getEntry("xl/worksheets/sheet1.xml"))
             assertNotNull(zip.getEntry("xl/worksheets/sheet2.xml"))
             val spreadsheetNamespace = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"

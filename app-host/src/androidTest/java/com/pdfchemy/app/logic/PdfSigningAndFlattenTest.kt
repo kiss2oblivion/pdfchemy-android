@@ -17,7 +17,9 @@ import com.tom_roush.pdfbox.text.PDFTextStripper
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -25,6 +27,7 @@ import java.io.File
 @RunWith(AndroidJUnit4::class)
 class PdfSigningAndFlattenTest {
 
+    @get:Rule val files = TemporaryFolder(ApplicationProvider.getApplicationContext<Context>().cacheDir)
     private lateinit var context: Context
 
     @Before
@@ -68,7 +71,7 @@ class PdfSigningAndFlattenTest {
     }
 
     @Test fun signedSourceSurvivesRewritesAndCompressionReportsIt() = runBlocking<Unit> {
-        val dir = File(context.cacheDir, "signed_checks_${System.nanoTime()}")
+        val dir = File(files.root, "signed_checks_${System.nanoTime()}")
         check(dir.mkdir())
         val source = File(dir, "source.pdf")
         val signed = File(dir, "signed.pdf")
@@ -98,14 +101,15 @@ class PdfSigningAndFlattenTest {
             val report = PdfCompressor.compressPdf(context, uri, target("compressed.pdf"), useLossless = true).getOrThrow()
             assertTrue(report.hasSignatures)
             PDDocument.load(File(dir, "compressed.pdf")).use { assertEquals(2, it.numberOfPages) }
-            assertArrayEquals(before, signed.readBytes())
-            verifySignature(signed.readBytes(), supplied)
+            val after = signed.readBytes()
+            assertArrayEquals(before, after)
+            verifySignature(after, supplied)
         } finally { dir.deleteRecursively() }
     }
 
     @Test
     fun testSignatureEngineApplyMultipleSignaturesAndDateStamp() = runBlocking {
-        val testPdf = File(context.cacheDir, "test_sig_source.pdf")
+        val testPdf = File(files.root, "test_sig_source.pdf")
         val doc = PDDocument()
         val page1 = PDPage()
         val page2 = PDPage()
@@ -164,7 +168,7 @@ class PdfSigningAndFlattenTest {
             dateStamp = "Approved 2026"
         )
 
-        val destPdf = File(context.cacheDir, "test_sig_dest.pdf")
+        val destPdf = File(files.root, "test_sig_dest.pdf")
         val success = SignatureEngine.applySignatures(
             context = context,
             sourceUri = Uri.fromFile(testPdf),
@@ -199,12 +203,10 @@ class PdfSigningAndFlattenTest {
     @Test
     fun testSignatureEngineStampBitmaps() {
         val checkmark = SignatureEngine.createMarkBitmap("✔", "#008800", 120)
-        assertNotNull(checkmark)
         assertEquals(120, checkmark.width)
         assertEquals(120, checkmark.height)
 
         val stampBmp = SignatureEngine.createBusinessStampBitmap("APPROVED", "2026-09-11", "#008800", 300, 100)
-        assertNotNull(stampBmp)
         assertEquals(300, stampBmp.width)
         assertEquals(100, stampBmp.height)
 
@@ -253,7 +255,7 @@ class PdfSigningAndFlattenTest {
 
     @Test
     fun testPdfFlattenEngineFormsFlattening() = runBlocking {
-        val sampleFormPdf = File(context.cacheDir, "test_form_for_flatten.pdf")
+        val sampleFormPdf = File(files.root, "test_form_for_flatten.pdf")
         val doc = PDDocument()
         val page = PDPage()
         doc.addPage(page)
@@ -294,7 +296,7 @@ class PdfSigningAndFlattenTest {
         doc.save(sampleFormPdf)
         doc.close()
 
-        val destFile = File(context.cacheDir, "test_form_flattened_out.pdf")
+        val destFile = File(files.root, "test_form_flattened_out.pdf")
         val result = PdfFlattenEngine.flattenPdf(
             context = context,
             sourcePdfUri = Uri.fromFile(sampleFormPdf),
@@ -315,7 +317,7 @@ class PdfSigningAndFlattenTest {
 
     @Test
     fun testPdfTableExtractorEngineMultiPageIsolation() = runBlocking {
-        val multiPagePdf = File(context.cacheDir, "test_multipage_tables.pdf")
+        val multiPagePdf = File(files.root, "test_multipage_tables.pdf")
         val doc = PDDocument()
 
         // Page 1

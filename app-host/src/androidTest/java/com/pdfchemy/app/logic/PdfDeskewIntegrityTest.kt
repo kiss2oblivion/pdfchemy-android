@@ -33,8 +33,6 @@ class PdfDeskewIntegrityTest {
         PDFBoxResourceLoader.init(context)
         input = File.createTempFile("deskew_integrity_", ".pdf", context.cacheDir)
         output = File.createTempFile("deskew_target_", ".pdf", context.cacheDir)
-        output.writeBytes(originalTarget)
-        fixture(false)
     }
 
     @After fun cleanup() { OutputPolicy.unregisterFreshCopy(Uri.fromFile(output)); input.delete(); output.delete() }
@@ -78,6 +76,7 @@ class PdfDeskewIntegrityTest {
     }
 
     @Test fun zeroCorrectionsStillPublishesAValidPdf() = runBlocking {
+        fixture(false)
         freshTarget()
         val source = input.readBytes()
         assertEquals(0, execute())
@@ -96,6 +95,8 @@ class PdfDeskewIntegrityTest {
     }
 
     @Test fun unavailableOutputPropagatesFailureWithoutChangingSourceOrOldTarget() = runBlocking {
+        fixture(false)
+        output.writeBytes(originalTarget)
         val source = input.readBytes()
         val unavailable = Uri.parse("content://com.pdfchemy.missing.provider/output")
         OutputPolicy.registerFreshCopy(unavailable)
@@ -107,6 +108,7 @@ class PdfDeskewIntegrityTest {
     }
 
     @Test fun workerBindingFailureCannotBecomeZeroCorrections() = runBlocking {
+        fixture(false)
         freshTarget()
         val source = input.readBytes()
         val unavailableWorker = object : ContextWrapper(context) {
@@ -135,6 +137,8 @@ class PdfDeskewIntegrityTest {
     }
 
     @Test fun existingFileDestinationIsRejectedWithoutChangingEitherFile() = runBlocking {
+        fixture(false)
+        output.writeBytes(originalTarget)
         val source = input.readBytes()
         assertTrue(runCatching { execute() }.exceptionOrNull() is UnsupportedOperationException)
         assertArrayEquals(originalTarget, output.readBytes())
@@ -142,6 +146,7 @@ class PdfDeskewIntegrityTest {
     }
 
     @Test fun cancellationDuringWorkerBindingReleasesUnpublishedOutput() = runBlocking {
+        fixture(false)
         freshTarget()
         val source = input.readBytes()
         val bound = CompletableDeferred<Unit>()
@@ -170,6 +175,8 @@ class PdfDeskewIntegrityTest {
     }
 
     @Test fun cancellationPropagatesAndPreservesBothFiles() = runBlocking {
+        fixture(false)
+        output.writeBytes(originalTarget)
         val source = input.readBytes()
         var propagated = false
         launch(start = CoroutineStart.UNDISPATCHED) {
